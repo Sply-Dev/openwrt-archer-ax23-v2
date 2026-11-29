@@ -15,7 +15,7 @@ The identifiers in the first column are the standalone `patches/openwrt/` series
 | 0001 | 0014 | Same caldata helper guard. A missing argument now resolves to the active firmware output path. AX23 bypasses the regdomain clearing call separately. |
 | 0002 | 0007 | Same firmware memory mode 2 reduced RX ring profile. Other memory modes keep the upstream sizes. |
 | 0003 | 0015 | Same local package and image selection; installs both board files or a missing-data marker. Packaging supplies the files the driver requests before radio start. |
-| 0004 | DTS | Standalone swaps two fixed trigger guesses. Sply retained its original guesses. v0.7 replaces both with live OF-to-PHY lookup. |
+| 0004 | DTS | Standalone swaps two fixed trigger guesses. Sply retained its original guesses. Pinned ath11k has no throughput trigger registration, so v0.7 binds a live interface per radio with the kernel netdev trigger. |
 | 0005 | — | Standalone refuses board sysupgrade for its RAM-only lineage. Public release recovery assumptions and exact November installation source differ or are unavailable. |
 | 0006 | — | PSGMII mode-select fix for different PCS resources. |
 | 0007 | — | USXGMII rate-change fix is for a different PHY/trunk mode. |

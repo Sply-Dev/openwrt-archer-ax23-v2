@@ -10,7 +10,7 @@ define Package/ax23-radio
   SECTION:=utils
   CATEGORY:=Utilities
   TITLE:=Archer AX23 v2 radio LEDs and opt-in IRQ tuning
-  DEPENDS:=@TARGET_qualcommax_ipq50xx
+  DEPENDS:=@TARGET_qualcommax_ipq50xx +iw
 endef
 
 define Package/ax23-radio/conffiles

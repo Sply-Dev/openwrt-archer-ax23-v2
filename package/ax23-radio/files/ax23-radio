@@ -20,23 +20,35 @@ led_override() {
 }
 
 bind_led() {
-	local band="$1" node phy selected= trigger led="$sys/class/leds/white:wlan$1/trigger"
+	local band="$1" node dev selected= attr
+	local led="$sys/class/leds/white:wlan$1"
 	case " $system_leds " in *" white:wlan$band "*) return 0;; esac
-	[ -r "$led" ] || return 0
+	[ -r "$led/trigger" ] || return 0
 	node=$(radio_node "$band" 2>/dev/null) || return 0
 	[ -n "$node" ] || return 0
-	for phy in "$sys"/class/ieee80211/*; do
-		[ -e "$phy/device/of_node" ] || continue
-		[ "$(readlink -f "$phy/device/of_node")" = "$node" ] || continue
-		[ -z "$selected" ] || return 0
-		selected=${phy##*/}
+	for dev in $wifi_devices; do
+		[ -e "$sys/class/net/$dev/phy80211/device/of_node" ] || continue
+		[ "$(readlink -f "$sys/class/net/$dev/phy80211/device/of_node")" = "$node" ] || continue
+		selected=$dev
+		break
 	done
-	[ -n "$selected" ] || return 0
-	trigger=${selected}tpt
-	case " $(cat "$led") " in
-		*" [$trigger] "*) ;;
-		*" $trigger "*) printf '%s\n' "$trigger" > "$led" ;;
+	case " $(cat "$led/trigger") " in
+		*" [netdev] "*) ;;
+		*" netdev "*)
+			[ -n "$selected" ] || return 0
+			printf '%s\n' netdev > "$led/trigger" || return 0
+			;;
+		*) return 0;;
 	esac
+	[ -r "$led/device_name" ] || return 0
+	if [ "$(cat "$led/device_name")" != "$selected" ]; then
+		printf '%s\n' "$selected" > "$led/device_name" || return 0
+	fi
+	[ -n "$selected" ] || return 0
+	for attr in link rx tx; do
+		[ -w "$led/$attr" ] || continue
+		[ "$(cat "$led/$attr")" = 1 ] || printf '%s\n' 1 > "$led/$attr"
+	done
 }
 
 # QCN6122 hybrid AHB enumerates MSI vectors from flat GIC SPI cells.
@@ -147,7 +159,7 @@ pin_irqs() {
 }
 
 main() {
-	local cpu= intids= system_leds=
+	local cpu= intids= system_leds= wifi_devices=
 	[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = 'tplink,archer-ax23-v2' ] || return 0
 	umask 077
 	mkdir -p "$state" || return 1
@@ -166,8 +178,21 @@ main() {
 			. /lib/functions.sh
 			config_load system
 			config_foreach led_override led
-			bind_led 2g
-			bind_led 5g
+			# netdev can track one interface per LED. Prefer an AP,
+			# then a station or mesh, with stable ordering within a type.
+			if wifi_devices=$(iw dev 2>/dev/null); then
+				wifi_devices=$(printf '%s\n' "$wifi_devices" | awk '
+					$1 == "Interface" { iface = $2 }
+					$1 == "type" && iface != "" {
+						if ($2 == "AP") print 1, iface
+						if ($2 == "managed") print 2, iface
+						if ($2 == "mesh") print 3, iface
+						iface = ""
+					}
+				' | LC_ALL=C sort -k1,1n -k2,2 | awk '{ print $2 }')
+				bind_led 2g
+				bind_led 5g
+			fi
 		fi
 		if [ "$(uci -q get ax23_radio.tuning.irq_enabled)" = 1 ]; then
 			cpu=$(uci -q get ax23_radio.tuning.irq_cpu)

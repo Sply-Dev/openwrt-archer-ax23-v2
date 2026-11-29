@@ -26,6 +26,10 @@ printf '%s\\n' "$*" >> "$TEST_ROOT/uci-log"
 [ "$1" = -q ] && [ "$2" = get ] || exit 77
 cat "$TEST_ROOT/uci/$3" 2>/dev/null
 """).chmod(0o755)
+        self.put("bin/iw", """#!/bin/sh
+[ "$1" = dev ] || exit 77
+cat "$TEST_ROOT/wifi-devices" 2>/dev/null
+""").chmod(0o755)
         self.put("functions.sh", """config_load() { :; }
 config_foreach() { [ ! -f "$TEST_ROOT/override" ] || "$1" test; }
 config_get() { led=$(cat "$TEST_ROOT/override"); }
@@ -82,6 +86,19 @@ config_get() { led=$(cat "$TEST_ROOT/override"); }
         link = self.root / f"sys/class/ieee80211/{phy}/device/of_node"
         link.parent.mkdir(parents=True)
         link.symlink_to(self.root / node)
+
+    def interface(self, name, phy):
+        link = self.root / f"sys/class/net/{name}/phy80211"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(self.root / f"sys/class/ieee80211/{phy}")
+
+    def led(self, band):
+        path = f"sys/class/leds/white:wlan{band}"
+        self.put(f"{path}/trigger", "[none] netdev\n")
+        self.put(f"{path}/device_name", "\n")
+        for mode in ("link", "rx", "tx"):
+            self.put(f"{path}/{mode}", "0\n")
+        return self.root / path
 
     def run_service(self, action):
         subprocess.run(["busybox", "sh", self.script, action], check=True,
@@ -175,26 +192,70 @@ config_get() { led=$(cat "$TEST_ROOT/override"); }
         self.run_service("stop")
         self.assertEqual(target.read_text(), "0\n")
 
+    def test_hotplug_dispatch_uses_cfg80211_device_type(self):
+        hotplug = (FILES / "ax23-radio.hotplug").read_text()
+        hotplug = self.put("hotplug", hotplug.replace("/usr/libexec/ax23-radio", "echo"))
+        for subsystem, action, device_type, expected in (
+            ("net", "add", "", ""),
+            ("net", "add", "wlan", "event\n"),
+            ("net", "move", "wlan", "event\n"),
+            ("net", "remove", "wlan", "event\n"),
+            ("ieee80211", "add", "", "event\n"),
+        ):
+            with self.subTest(subsystem=subsystem, action=action, device_type=device_type):
+                env = dict(self.env, SUBSYSTEM=subsystem, ACTION=action, DEVTYPE=device_type)
+                result = subprocess.run(["busybox", "sh", hotplug], check=True,
+                                        env=env, capture_output=True, text=True)
+                self.assertEqual(result.stdout, expected)
+
     def test_radio_aliases_and_existing_led_configuration(self):
         self.phy("phy7", self.node2)
         self.phy("phy2", self.node5)
-        led2 = self.put("sys/class/leds/white:wlan2g/trigger", "[none] phy2tpt phy7tpt\n")
-        led5 = self.put("sys/class/leds/white:wlan5g/trigger", "[none] phy2tpt phy7tpt\n")
+        self.interface("scan5", "phy2")
+        self.interface("z5-main", "phy2")
+        self.interface("a5-guest", "phy2")
+        self.interface("a2-sta", "phy7")
+        self.interface("z2-main", "phy7")
+        inventory = self.put("wifi-devices", """phy#2
+    Interface scan5
+        type monitor
+    Interface z5-main
+        type AP
+    Interface a5-guest
+        type AP
+phy#7
+    Interface a2-sta
+        type managed
+    Interface z2-main
+        type AP
+""")
+        led2 = self.led("2g")
+        led5 = self.led("5g")
         self.run_service("start")
-        self.assertEqual(led2.read_text(), "phy7tpt\n")
-        self.assertEqual(led5.read_text(), "phy2tpt\n")
+        self.assertEqual((led2 / "device_name").read_text(), "z2-main\n")
+        self.assertEqual((led5 / "device_name").read_text(), "a5-guest\n")
+        for led in (led2, led5):
+            self.assertEqual((led / "trigger").read_text(), "netdev\n")
+            for mode in ("link", "rx", "tx"):
+                self.assertEqual((led / mode).read_text(), "1\n")
+            (led / "trigger").write_text("[netdev] none\n")
+
+        (self.root / "sys/class/net/a5-guest/phy80211").unlink()
+        self.run_service("event")
+        self.assertEqual((led5 / "device_name").read_text(), "z5-main\n")
+        inventory.write_text("phy#7\n    Interface a2-sta\n        type managed\n")
         self.put("override", "white:wlan5g")
-        led5.write_text("[timer] phy2tpt\n")
-        led2.write_text("[none] phy7tpt\n")
+        (led5 / "trigger").write_text("[timer] netdev\n")
         self.put("uci/system.@system[-1].leds_off", "1\n")
         self.run_service("event")
-        self.assertEqual(led2.read_text(), "[none] phy7tpt\n")
-        self.assertEqual(led5.read_text(), "[timer] phy2tpt\n")
+        self.assertEqual((led2 / "device_name").read_text(), "z2-main\n")
         self.put("uci/system.@system[-1].leds_off", "0\n")
-        self.phy("phy9", self.node2)
         self.run_service("event")
-        self.assertEqual(led2.read_text(), "[none] phy7tpt\n")
-        self.assertEqual(led5.read_text(), "[timer] phy2tpt\n")
+        self.assertEqual((led2 / "device_name").read_text(), "a2-sta\n")
+        self.assertEqual((led5 / "trigger").read_text(), "[timer] netdev\n")
+        inventory.write_text("")
+        self.run_service("event")
+        self.assertEqual((led2 / "device_name").read_text(), "\n")
 
 
 class BuildProfile(unittest.TestCase):
