@@ -1,12 +1,12 @@
 # Testing status
 
-> **Hardware validation status (through v0.5, 2026-11-20):** The OpenWrt port has been
-> successfully tested and validated on physical hardware (Archer AX21 v5 identifying as
-> AX23 v2 hardware) across multiple iterative releases via U-Boot TFTP RAM boots.
-> Ethernet switch 2.5G trunk (stable across cold boots as of v0.5), `br-lan` bridge
-> forwarding, LED polarity and activity triggers, WAN connectivity, LAN-to-WAN client
-> routing with DHCP, and automated factory MAC address retrieval are validated on
-> physical hardware.
+> **Hardware validation status (through v0.7-1, 2026-11-29):** The port runs persistently
+> from NAND flash on a physical retail TP-Link Archer AX23 v2 (in addition to earlier
+> U-Boot/TFTP RAM-boot validation on an Archer AX21 v5 through v0.5). Ethernet (2.5G
+> HSGMII trunk), LAN/WAN routing, factory MAC assignment, dual-radio Wi-Fi 6 (`IPQ5018`
+> + `QCN6122`), solid-link LEDs, IRQ balancing, 14-hour overnight stability, native A/B
+> `sysupgrade` via LuCI, and stock TP-Link HTTP recovery are all validated on physical
+> hardware.
 
 The [`archer-ax23-v2-port-status.md`](archer-ax23-v2-port-status.md) file contains
 historical review snapshots; this document tracks the active hardware validation log.
@@ -24,8 +24,9 @@ historical review snapshots; this document tracks the active hardware validation
 | Direct WAN Connectivity | `[REPORTED]` | WAN negotiated 1Gbps/Full; ICMP ping to 1.1.1.1 successful from router with 0% loss (v0.4-2 / v0.4-3) |
 | Factory MAC Assignment | `[REPORTED]` | `tp_data` mounts automatically at preinit; factory MAC read from `default-mac` populates `br-lan` and `wan` (v0.4-3) |
 | LAN Client NAT Forwarding | `[REPORTED]` | Automatic DHCP, real web page loads and OpenSpeedTest from a LAN client: 444.95 Mbps down / 100.35 Mbps up, 12.0 ms ping, 1.00 ms jitter. Source: Veraxis, 2026-11-20 (v0.5) |
-| Wi-Fi (2.4 GHz & 5 GHz) | `[OPEN]` (built in `v0.6-test`, unverified on hardware) | Root cause of `-12` (`board-2.bin` absent from v0.1-v0.5 rootfs) and `0:ART` regdomain (`0x34=0x0000`) `[VERIFIED]` on host; stock baseline measured at `24 dBm` (2.4G, NF `-101 dBm`) and `26 dBm` (5G, NF `-97 dBm`); `v0.6-test` compiled with `board-2.bin` embedded (`f4fa2571...` / `eaed9cac...`), awaiting physical RAM boot |
-| Persistent Flash Install | `[OPEN]` | Non-persistent RAM boot only; `platform.sh` dual-boot A/B handling unvalidated |
+| Wi-Fi (2.4 GHz & 5 GHz) | `[VERIFIED]` | Both `phy0` (`IPQ5018`, `label_mac - 1`, 19 dBm ch 1) and `phy1` (`QCN6122`, `label_mac - 2`, 26 dBm ch 149 HE80) run simultaneously in `fw_mem_mode = 2` with `0:ART` `board-2.bin`. 5 GHz hits 480 Mbps down / 230 Mbps up (pre-NSS) with IRQ balancing + flow offloading + packet steering (v0.6 / v0.7) |
+| Persistent NAND & A/B `sysupgrade` | `[VERIFIED]` | Flashed `squashfs-factory.ubi` to NAND with bit-perfect readback, booted via `tp_boot_idx`, ran 14h burn-in, and completed live LuCI A/B `sysupgrade` (`v0.7` Slot 1 -> `v0.7-1` Slot 0, Keep settings, ~48 s). TP-Link HTTP recovery also verified from OpenWrt (v0.6 / v0.7 / v0.7-1) |
+| Memory headroom (256 MB RAM) | `[VERIFIED]` | `v0.7-1` reports `MemTotal: 191,256 kB` (186.77 MiB) after +7 MiB `reserved-memory` reclaim and package cleanup. Steady-state `MemAvailable` is ~63-65 MiB with both Wi-Fi 6 APs, LuCI, and SSH active; 3x `wifi reload` and 60 s `/proc/vmstat` sampling showed zero leaks (`allocstall=0`) |
 
 ## Hardware test log by release
 
@@ -104,16 +105,31 @@ command run by this project).
 **Possible optional future work:** formal multi-client throughput under load (iperf3).
 This is not a blocker.
 
+### v0.6 (2026-11-28): Dual-radio Wi-Fi 6 bring-up & first persistent NAND boot
+
+Source: project owner, physical retail TP-Link Archer AX23 v2 (2026-11-28).
+
+- **NAND write & readback:** Flashed `squashfs-factory.ubi` to `mtd11` (Slot 0) while running stock firmware on `mtd12` (Slot 1), verified bit-perfect readback on both `vol-kernel.ubifs` and `vol-rootfs.ubifs`, and switched `tp_boot_idx` from `1` to `0`.
+- **Dual-radio Wi-Fi (`ath11k`, `fw_mem_mode = 2`):** Both `phy0` (`c000000.wifi`, IPQ5018 2.4 GHz, `label_mac - 1`, `19.00 dBm` on ch 1) and `phy1` (`b00a040.wifi`, QCN6122 5 GHz, `label_mac - 2`, `26.00 dBm` on ch 149 `HE80`) brought up live APs simultaneously (`hostapd` `AP-ENABLED` in ~1 s each, country `BR`). Matching the stock 26 dBm TX power confirmed that `0:ART`-derived `board-2.bin` calibration and regdomain handling work on real hardware without hitting the 13 dBm fallback cap.
+- **Baseline performance (stock OpenWrt defaults, pre-tuning):** Wired NAT reached 420 Mbps down / 280 Mbps up (4 ms unloaded / 26 ms loaded latency on a 500 Mbps ISP line). 5 GHz Wi-Fi started at 250 Mbps (single-core IRQ bottleneck on `CPU0`); 2.4 GHz HE20 reached 84 Mbps (286.7 Mbit/s PHY, HE-MCS 11 NSS 2).
+- **Stability & leak check:** Controlled 3x `wifi reload` test from a clean boot showed no per-reload memory leak (`30,684` -> `30,684` -> `30,628 kB` available, within noise). A 14-hour overnight burn-in (`13h 57m 41s` uptime, load `0.03, 0.01, 0.00`) completed with zero crashes or OOMs.
+
+### v0.7 & v0.7-1 (2026-11-29): Tuning, +7 MiB RAM reclaim & native A/B `sysupgrade`
+
+Source: project owner, physical retail TP-Link Archer AX23 v2 (2026-11-29), preceded by a 10/10 QEMU BusyBox `ash` validation gate for `platform.sh` and boot scripts.
+
+- **IRQ balancing & network tuning (patches `0018`, `0019`):** `ax23-smp-affinity` automatically pins QCN6122 IRQs to `CPU1` at boot. Combined with Software Flow Offloading and Packet Steering, 5 GHz Wi-Fi throughput jumped from 250 Mbps to **480 Mbps down / 230 Mbps up** (10 ms unloaded / 20 ms loaded latency, saturating the 500 Mbps ISP link without NSS).
+- **Front panel LEDs (updated patch `0005`):** Removed broken `phy0tpt`/`phy1tpt` triggers from DTS and set `white:lan`, `white:wan`, `white:wlan2g`, and `white:wlan5g` to `netdev` with `mode='link'` only so all 5 front LEDs stay solid ON like stock firmware.
+- **VM & RAM headroom (`v0.7-1`, patch `0020` + DTS):** Setting `vm.min_free_kbytes = 8192`, stripping 7 unused packages (`kmod-usb3`, `kmod-usb-dwc3`, `kmod-usb-dwc3-qcom`, `kmod-rtc-pcf8563`, `e2fsprogs`, `kmod-fs-ext4`, `losetup`), and dropping `tz_apps@4a400000` (+4 MiB), `bootloader@4a800000` (+2 MiB), and `sbl@4aa00000` (+1 MiB) from `reserved-memory` raised `MemTotal` to `191,256 kB` (`186.77 MiB`). Steady-state `MemAvailable` sits at **63–65 MiB** (`66,428 kB` / `64.87 MiB` with both Wi-Fi 6 APs, LuCI, and SSH active; `AnonPages` ~5.7 MiB). A 60 s `/proc/meminfo` + `/proc/vmstat` capture confirmed `allocstall=0`, `pgscan_kswapd=0`, and flat `Cached`/`Slab`/`VmallocUsed`.
+- **First live A/B `sysupgrade` (patch `0021`) & HTTP recovery:** Stock TP-Link HTTP recovery was confirmed working from OpenWrt. Upgrading `v0.7` (Slot 1 / `mtd12`) to `v0.7-1` (Slot 0 / `mtd11`) directly through LuCI Web UI with *Keep settings* enabled finished in ~48 s, flipped `tp_boot_idx=0`, preserved all Wi-Fi, LED, and network settings, and left `v0.7` intact on Slot 1 as fallback.
+- **Public `v0.7-1` build SHA-256 (rebuilt without test-only default password; `unsquashfs` + `diff -rq` verified identical rootfs/DTB/`board-2.bin` except for the removed password script, plus 4/4 host Python checks and QEMU smoke test):**
+  - `openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2-initramfs-uImage.itb`: `daf8147b2f9ea4fafcc368718bd712016de5c9a85fd99793a98fdf034b9f01c0`
+  - `openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2-initramfs-factory.ubi`: `b7185ca3b30b44fd7b922f5c91e5653340421ebb6051f161717cd8a1ae849bf3`
+  - `openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2-squashfs-factory.ubi`: `9f8ad3b07c74b69f36fb047dfcac919535619e0a90fa0a4f8ba0ba259fb14438`
+  - `openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2-squashfs-sysupgrade.bin`: `d1efedaa874c27359664075e24dc1cc4356bea805d65a6b71b6719ebf27e653a`
+
 ## Remaining validation items
 
-### 1. Wi-Fi radio bring-up (`ath11k`, `v0.6-test`)
-- **Host-side root cause of `-12` addressed in `v0.6-test` (`[VERIFIED]` in compiled rootfs; `[OPEN]` on physical hardware):** Earlier builds had no `ipq-wifi` package installed for `tplink_archer-ax23-v2`, causing `firmware_loader/fallback.c` to return `-ENOMEM` (`-12`) when `procd` closed the paged firmware sysfs request with 0 bytes. Patch `0015` adds `ipq-wifi-tplink_archer-ax23-v2`, and `board2-builder-fixed.py` generates validated `board-2.bin` containers (with separate outer `ATH11K_BD_IE_BOARD` TLVs for `qmi-board-id=255` and decimal `36`/`96`) from the physical `0:ART` dumps (`bdf-ipq5018-unit.bin` / `bdf-qcn6122-unit.bin`). In the compiled `v0.6-test` build (`initramfs-uImage.itb` SHA-256 `e1254b3627d692529721f112777eee8ee57be38a4b8f925f55f66b71fe4ba6ef`), both `/lib/firmware/ath11k/IPQ5018/hw1.0/board-2.bin` (`f4fa2571f65ad06308add624cca5393aabbf344d562c5b0d8d8df25deb7598ff`) and `/lib/firmware/ath11k/QCN6122/hw1.0/board-2.bin` (`eaed9cac33f2f49f0a5514c8bdbba1aa3f534540c7630dcb22eb36cc66347e8f`) are confirmed present in `root-qualcommax`. Whether this resolves the `-12` error and brings both radios up on a physical device remains `[OPEN]` until `v0.6-test` is booted over TFTP.
-- **Low-memory `ath11k` rings and Q6 multi-PD recovery (`[VERIFIED]` against compiled kernel/backports sources; `[OPEN]` on physical hardware):** Patches `0007`-`0013` reduce FW memory mode 2 RX/TX completion rings, eliminate DMA ring alignment slack (`1,184 KiB` per radio, max order 6), unwind partial DP startup failures, and coordinate Q6 root/user-PD crash recovery (including the `rproc_shutdown()`/`RPROC_CRASHED` refcount fix). All host checks (`test_ath11k_rings.py` 13/13, `check_ath11k_ring_alloc.py` 10/10, `check_ath11k_cleanup.py`, and `check_mpd_recovery.py` scenarios `S1`-`S9`) pass against the compiled `v0.6-test` build tree.
-- **Physical hardware baseline to compare against on first `v0.6-test` RAM boot (`[VERIFIED]` on stock firmware):**
-  - `ath0` (IPQ5018 2.4 GHz): MAC `label_mac - 1`, `Max Stations: 128`, `Country: US`, **`Tx-Power: 24 dBm`**, **`BDF averaged NF: -101 dBm`** (`802.11axg`, HE40 `573.5 Mb/s`).
-  - `ath1` (QCN6122 5 GHz): MAC `label_mac - 2`, `Max Stations: 128`, `Country: US`, **`Tx-Power: 26 dBm`**, **`BDF averaged NF: -97 dBm`** (`802.11axa`, HE80 `1.201 Gb/s`).
-  - On first `v0.6-test` RAM boot, verify that both PHYs register in `iw phy` without `-12`, check `free -m` / `dmesg` for zero DMA allocation failures, and confirm via `iw dev` that TX power matches the stock baseline rather than a `13 dBm` fallback cap.
-
-### 2. Persistent NAND installation
-- Flash installation remains unauthorized until dual-boot A/B slot selection (`fw_setenv tp_boot_idx`) is implemented in `platform.sh` and verified safe against bricking.
-- All testing must continue using RAM-only TFTP boots (`initramfs-uImage.itb`).
+1. **Optional `v0.7-x` polish:** Compare `packet_steering` `1` vs `2` under load, check actual Q6 memory usage in `fw_mem_mode = 2` to see if `wcss@4b000000` (`48 -> 42 MiB`) is safe, and verify QCN6122 IRQ count consistency across reboots.
+2. **NSS hardware acceleration (`v0.8`):** Planned next milestone for Linux 6.18 alongside the upstream Ethernet/DSA stack.
+3. **Multi-client `iperf3` stress tests:** Formal LAN-to-WAN and Wi-Fi multi-client benchmarks remain optional future work.

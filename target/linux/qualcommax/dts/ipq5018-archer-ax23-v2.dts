@@ -88,6 +88,12 @@
 		bootargs-append = " root=/dev/ubiblock0_1 coherent_pool=2M";
 	};
 
+	reserved-memory {
+		/delete-node/ tz_apps@4a400000;
+		/delete-node/ bootloader@4a800000;
+		/delete-node/ sbl@4aa00000;
+	};
+
 	keys {
 		compatible = "gpio-keys";
 		pinctrl-0 = <&button_pins>;

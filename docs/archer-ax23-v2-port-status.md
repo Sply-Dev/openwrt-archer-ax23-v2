@@ -1,7 +1,7 @@
 # TP-Link Archer AX23 v2 - OpenWrt port status
 
 Status document for the `tplink_archer-ax23-v2` device (target `qualcommax/ipq50xx`).
-Snapshot date: 2026-10-17. Current post-snapshot update: 2026-11-24.
+Snapshot date: 2026-10-17. Current post-snapshot update: 2026-11-29.
 
 > **Snapshot status on 2026-10-17:** a functional boot on physical hardware had not yet been demonstrated.
 > The original audit below records the state on that date. Later hardware results
@@ -139,6 +139,33 @@ Snapshot date: 2026-10-17. Current post-snapshot update: 2026-11-24.
 >     (unverified on hardware) until `v0.6-test` is booted via TFTP and compared against
 >     the stock firmware baseline (`24 dBm` / NF `-101 dBm` on 2.4 GHz; `26 dBm` / NF `-97 dBm`
 >     on 5 GHz).
+>
+> **Post-snapshot update (2026-11-29, v0.6 / v0.7 / v0.7-1 hardware validation):**
+> - **M3 (Dual-radio Wi-Fi 6) and M4 (Persistent NAND + A/B `sysupgrade`) `[VERIFIED]` on physical hardware:**
+>   - **Wi-Fi (`v0.6`):** Both `phy0` (`IPQ5018`, 2.4 GHz, `label_mac - 1`, `19.00 dBm` ch 1) and
+>     `phy1` (`QCN6122`, 5 GHz, `label_mac - 2`, `26.00 dBm` ch 149 `HE80`) brought up live APs
+>     simultaneously in `fw_mem_mode = 2` using `0:ART`-derived `board-2.bin`, matching the stock
+>     26 dBm TX power baseline. 3x `wifi reload` checks and a 14-hour overnight burn-in passed
+>     with zero crashes or memory leaks.
+>   - **Tuning & LEDs (`v0.7`, patches `0005`, `0018`, `0019`):** Pinning QCN6122 IRQs to `CPU1`
+>     (`ax23-smp-affinity`) with Software Flow Offloading and Packet Steering pushed 5 GHz Wi-Fi
+>     throughput from 250 Mbps to **480 Mbps down / 230 Mbps up** (pre-NSS, 500 Mbps ISP line).
+>     Front panel LEDs (`white:lan`, `white:wan`, `white:wlan2g`, `white:wlan5g`) stay solid ON
+>     via `netdev` `mode='link'`.
+>   - **Memory headroom (`v0.7-1`, patch `0020` + DTS):** Removing `tz_apps@4a400000` (+4 MiB),
+>     `bootloader@4a800000` (+2 MiB), and `sbl@4aa00000` (+1 MiB) from `reserved-memory`, setting
+>     `vm.min_free_kbytes = 8192`, and stripping 7 unused USB/RTC/ext4 packages raised `MemTotal`
+>     to `191,256 kB` (`186.77 MiB`). Steady-state `MemAvailable` is **~63-65 MiB** with both
+>     Wi-Fi 6 APs, LuCI, and SSH running (`allocstall=0`, `pgscan_kswapd=0`).
+>   - **A/B `sysupgrade` & HTTP recovery (`v0.7` -> `v0.7-1`, patch `0021`):** First live LuCI A/B
+>     `sysupgrade` (`mtd12` -> `mtd11`, Keep settings) succeeded in ~48 s, flipped `tp_boot_idx=0`,
+>     preserved all settings, and left the previous slot intact as fallback. Stock TP-Link HTTP
+>     recovery was also verified from OpenWrt.
+>   - **Public `v0.7-1` release image SHA-256 (clean build without test password, verified via `unsquashfs` + `diff -rq`, host Python suite, and QEMU):**
+>     - `initramfs-uImage.itb`: `daf8147b2f9ea4fafcc368718bd712016de5c9a85fd99793a98fdf034b9f01c0`
+>     - `initramfs-factory.ubi`: `b7185ca3b30b44fd7b922f5c91e5653340421ebb6051f161717cd8a1ae849bf3`
+>     - `squashfs-factory.ubi`: `9f8ad3b07c74b69f36fb047dfcac919535619e0a90fa0a4f8ba0ba259fb14438`
+>     - `squashfs-sysupgrade.bin`: `d1efedaa874c27359664075e24dc1cc4356bea805d65a6b71b6719ebf27e653a`
 >
 ## Scope and evidence conventions
 

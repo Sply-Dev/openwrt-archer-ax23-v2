@@ -1,0 +1,12 @@
+diff --git a/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh b/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh
+index 60fe61218f..72e263db2f 100644
+--- a/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh
++++ b/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh
+@@ -223,6 +223,7 @@ platform_do_upgrade() {
+ 		remove_oem_ubi_volume ubi_rootfs
+ 		nand_do_upgrade "$1"
+ 		;;
++	tplink,archer-ax23-v2|\
+ 	mercusys,mr80x-v2)
+ 		# A/B: write the inactive slot, then point tp_boot_idx at it.
+ 		# tp_boot_idx=0 boots "rootfs", 1 boots "rootfs_1". primaryboot

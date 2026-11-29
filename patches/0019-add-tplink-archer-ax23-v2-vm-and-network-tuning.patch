@@ -1,0 +1,25 @@
+diff --git a/target/linux/qualcommax/ipq50xx/base-files/etc/sysctl.d/99-ax23-vm.conf b/target/linux/qualcommax/ipq50xx/base-files/etc/sysctl.d/99-ax23-vm.conf
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/target/linux/qualcommax/ipq50xx/base-files/etc/sysctl.d/99-ax23-vm.conf
+@@ -0,0 +1,1 @@
++vm.min_free_kbytes = 8192
+diff --git a/target/linux/qualcommax/ipq50xx/base-files/etc/uci-defaults/99-ax23-network-tuning b/target/linux/qualcommax/ipq50xx/base-files/etc/uci-defaults/99-ax23-network-tuning
+new file mode 100755
+index 0000000..1111111
+--- /dev/null
++++ b/target/linux/qualcommax/ipq50xx/base-files/etc/uci-defaults/99-ax23-network-tuning
+@@ -0,0 +1,12 @@
++#!/bin/sh
++
++[ "$(board_name)" = "tplink,archer-ax23-v2" ] || exit 0
++
++uci -q batch << EOF
++set firewall.@defaults[0].flow_offloading='1'
++commit firewall
++set network.@globals[0].packet_steering='1'
++commit network
++EOF
++
++exit 0
