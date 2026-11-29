@@ -68,7 +68,7 @@ struct clk_bulk_data { int unused; };
 struct wcss_data { u32 pasid; bool share_upd_info_to_q6; u8 bootargs_version; };
 struct userpd;
 
-static bool fw_alive;
+static bool fw_alive, allow_crashed_shutdown;
 static int msa[4], bad_unlock, double_lock, spawns[4], root_starts, reports[4];
 static int fail_spawn, fail_load;
 static struct rproc root, uproc[2];
@@ -112,7 +112,8 @@ static int rproc_boot(struct rproc *r) {
 }
 static int rproc_shutdown(struct rproc *r) {
     int ret;
-    if (r->state != RPROC_RUNNING) return -EINVAL;    /* remoteproc_core.c:2012 rejects RPROC_CRASHED */
+    if (r->state != RPROC_RUNNING &&
+        !(allow_crashed_shutdown && r->state == RPROC_CRASHED)) return -EINVAL;
     if (--r->power) return 0;
     ret = model_stop(r);
     if (ret) { r->power++; return ret; }
@@ -137,7 +138,7 @@ static void setup(void) {
     memset(&wcss, 0, sizeof(wcss)); memset(ud, 0, sizeof(ud));
     memset(&root, 0, sizeof(root)); memset(uproc, 0, sizeof(uproc));
     memset(msa, 0, sizeof(msa)); memset(spawns, 0, sizeof(spawns)); memset(reports, 0, sizeof(reports));
-    bad_unlock = double_lock = root_starts = fail_spawn = fail_load = 0; fw_alive = false;
+    bad_unlock = double_lock = root_starts = fail_spawn = fail_load = 0; fw_alive = allow_crashed_shutdown = false;
     root.priv = &wcss; root.crash_handler.fn = crash_work; root_dev.drvdata = &root;
     wcss.desc = &desc;
 #ifdef HAVE_RECOVERY
@@ -210,8 +211,8 @@ int main(void) {
 
     /* S9: Root PD is RPROC_CRASHED (e.g. its crash IRQ has not queued crash_handler yet,
      * or root recovery is disabled/deferred) while user PD attempts N load/recovery cycles.
-     * Because rproc_shutdown() in remoteproc_core.c rejects RPROC_CRASHED with -EINVAL without
-     * decrementing rproc->power, wcss_pd_load()/wcss_pd_put_rpd() must never leak or inflate
+     * Model a rejected shutdown that leaves the power count intact, e.g. when the
+     * core cannot acquire its lock. The caller must never leak or inflate
      * root.power across retries, and once root recovers and both user PDs shut down, root.power
      * must return cleanly to 0. */
     setup(); boot_both();
@@ -234,6 +235,22 @@ int main(void) {
     rproc_shutdown(&uproc[0]); rproc_shutdown(&uproc[1]);
     check("S9 final shutdown drops root.power to 0 and state to RPROC_OFFLINE",
           root.power == 0 && root.state == RPROC_OFFLINE && !msa[1] && !msa[2] && !bad_unlock);
+    /* Linux 6.18.55 also accepts a crashed rproc. With another holder
+     * remaining it decrements power and returns success without stopping it. */
+    setup(); boot_both();
+    allow_crashed_shutdown = true;
+    fw_alive = false; root.state = RPROC_CRASHED;
+    rproc_shutdown(&uproc[0]);
+    check("S10 successful shutdown on a crashed shared root drops exactly one reference",
+          root.power == 1 && root.state == RPROC_CRASHED && !msa[1] && msa[2] == 1);
+    check("S10 a new user cannot acquire a reference until the root recovers",
+          rproc_boot(&uproc[0]) == -EAGAIN && root.power == 1 && !msa[1]);
+    root.state = RPROC_RUNNING; fw_alive = true;
+    rproc_boot(&uproc[0]);
+    check("S10 recovered root admits the user again with balanced references", both_up());
+    rproc_shutdown(&uproc[0]); rproc_shutdown(&uproc[1]);
+    check("S10 final shutdown releases the recovered shared root",
+          root.power == 0 && root.state == RPROC_OFFLINE && !msa[1] && !msa[2]);
     return fails ? 1 : 0;
 }
 """
