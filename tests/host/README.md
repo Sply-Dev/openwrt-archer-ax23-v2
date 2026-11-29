@@ -15,3 +15,5 @@ The first three programs compile extracted driver functions into host-side C mod
 - `check_mpd_recovery.py` verifies nine Q6 multi-PD root/user-PD recovery and reference-counting scenarios (`S1`–`S9`, including repeated user-PD recovery attempts while the root PD is in `RPROC_CRASHED`, `qualcommax/0821`, wrapper `0012`).
 
 The MPD model is not the Linux workqueue, full remoteproc core, SCM, hardware, or a proof of deadlock freedom. The DMA model approximates `dma-direct` page-order allocation and does not exercise a real DMA API/IOMMU. Physical hardware testing is still required to validate QMI/BDF acceptance, dual-radio initialization, sustained throughput, and Q6 crash recovery on the router.
+
+The v0.7 BusyBox fixtures are part of unittest discovery. The Q6 checker retains S1–S9 and adds S10 for successful shared-root shutdown in Linux 6.18.55. See [v0.7 verification](../../docs/V07.md).

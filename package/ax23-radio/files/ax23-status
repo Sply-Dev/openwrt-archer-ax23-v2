@@ -1,0 +1,31 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = 'tplink,archer-ax23-v2' ] || exit 0
+
+show_uci() {
+	local value
+	value=$(uci -q get "$1") || value='(unset)'
+	printf '%s=%s\n' "$1" "$value"
+}
+
+show_uci 'network.@globals[0].packet_steering'
+show_uci 'network.@globals[0].steering_flows'
+show_uci 'firewall.@defaults[0].flow_offloading'
+show_uci 'firewall.@defaults[0].flow_offloading_hw'
+show_uci 'ax23_radio.tuning.irq_enabled'
+show_uci 'ax23_radio.tuning.irq_cpu'
+
+for name in packet_steering firewall sqm uhttpd rpcd dropbear; do
+	[ -x "/etc/init.d/$name" ] || continue
+	/etc/init.d/"$name" enabled && state=enabled || state=disabled
+	printf 'service.%s=%s\n' "$name" "$state"
+done
+
+awk '/^(MemTotal|MemAvailable|Slab|SReclaimable|SUnreclaim|VmallocUsed|CmaTotal|CmaFree):/' /proc/meminfo
+for key in pressure/memory sys/net/netfilter/nf_conntrack_count sys/net/netfilter/nf_conntrack_max; do
+	[ -r "/proc/$key" ] || continue
+	printf '%s\n' "$key"
+	cat "/proc/$key"
+done
+cat /proc/softirqs
+awk '/DP_EXT_IRQ/' /proc/interrupts

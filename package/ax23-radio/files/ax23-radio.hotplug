@@ -1,0 +1,11 @@
+# Called in a subshell by hotplug-call.
+case "$SUBSYSTEM:$ACTION" in
+	ieee80211:add|ieee80211:remove)
+		/usr/libexec/ax23-radio event
+		;;
+	net:add|net:move)
+		[ -e "/sys/class/net/$INTERFACE/phy80211" ] &&
+			/usr/libexec/ax23-radio event
+		;;
+esac
+true

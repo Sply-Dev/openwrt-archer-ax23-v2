@@ -74,6 +74,8 @@
 	aliases {
 		serial0 = &blsp1_uart1;
 		ethernet1 = &gmac1;
+		ax23-wifi-2g = &wifi;
+		ax23-wifi-5g = &wifi1;
 		label-mac-device = <&gmac1>;
 		led-boot = &led_power;
 		led-failsafe = &led_power;
@@ -136,21 +138,11 @@
 		led-wifi-5g {
 			label = "white:wlan5g";
 			gpios = <&tlmm 11 GPIO_ACTIVE_HIGH>;
-			linux,default-trigger = "phy0tpt";
 		};
 
-		/*
-		 * phy1tpt is inferred, not boot-tested: &wifi (2.4GHz)
-		 * is registered before &wifi1 (5GHz) in this DTS, and
-		 * the 5GHz LED above already uses phy0tpt, so phy1 is
-		 * assumed to map to the 2.4GHz radio by registration
-		 * order. Confirm against actual phy0/phy1 enumeration
-		 * on first real boot with both radios up.
-		 */
 		led-wifi-2g {
 			label = "white:wlan2g";
 			gpios = <&tlmm 33 GPIO_ACTIVE_HIGH>;
-			linux,default-trigger = "phy1tpt";
 		};
 	};
 };

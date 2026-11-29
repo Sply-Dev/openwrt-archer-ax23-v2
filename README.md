@@ -117,3 +117,7 @@ Code in `target/` follows the licensing of the OpenWrt tree it patches (GPL-2.0-
 unless otherwise noted in the file, and unless otherwise noted in `docs/CREDITS.md` for
 carried-in third-party patches). Documentation in `docs/` is original work by the
 repository author, except where it describes or credits someone else's work.
+
+## v0.7 review branch
+
+See [build, controls and rollback](docs/V07.md), [source comparison](reports/AX23-V06-WORKING-VS-STANDALONE.md), [hardware test plan](reports/AX23-V07-HARDWARE-TEST-PLAN.md) and [NSS feasibility](reports/AX23-V08-NSS-FEASIBILITY.md).

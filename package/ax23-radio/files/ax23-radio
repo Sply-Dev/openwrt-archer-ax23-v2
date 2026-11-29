@@ -1,0 +1,184 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# All persistent settings belong to UCI. This service writes only sysfs,
+# procfs IRQ affinity and volatile state.
+sys=/sys
+proc=/proc
+state=/var/run/ax23-radio
+dt=$sys/firmware/devicetree/base
+
+radio_node() {
+	local path
+	path=$(tr -d '\000' < "$dt/aliases/ax23-wifi-$1") || return
+	case "$path" in /*) readlink -f "$dt$path";; esac
+}
+
+led_override() {
+	local led
+	config_get led "$1" sysfs
+	system_leds="$system_leds $led"
+}
+
+bind_led() {
+	local band="$1" node phy selected= trigger led="$sys/class/leds/white:wlan$1/trigger"
+	case " $system_leds " in *" white:wlan$band "*) return 0;; esac
+	[ -r "$led" ] || return 0
+	node=$(radio_node "$band" 2>/dev/null) || return 0
+	[ -n "$node" ] || return 0
+	for phy in "$sys"/class/ieee80211/*; do
+		[ -e "$phy/device/of_node" ] || continue
+		[ "$(readlink -f "$phy/device/of_node")" = "$node" ] || continue
+		[ -z "$selected" ] || return 0
+		selected=${phy##*/}
+	done
+	[ -n "$selected" ] || return 0
+	trigger=${selected}tpt
+	case " $(cat "$led") " in
+		*" [$trigger] "*) ;;
+		*" $trigger "*) printf '%s\n' "$trigger" > "$led" ;;
+	esac
+}
+
+# QCN6122 hybrid AHB enumerates MSI vectors from flat GIC SPI cells.
+# Export only edge-rising SPIs, converting the OF SPI index to the GIC INTID.
+radio_intids() {
+	local node cells
+	node=$(radio_node 5g 2>/dev/null) || return
+	[ -n "$node" ] && [ -r "$node/interrupts" ] || return 1
+	[ "$(tr -d '\000' < "$node/compatible")" = 'qcom,qcn6122-wifi' ] || return 1
+	[ ! -e "$node/interrupts-extended" ] || return 1
+	cells=$(hexdump -v -e '4/1 "%02x" " "' "$node/interrupts") || return 1
+	set -- $cells
+	[ "$#" -eq 39 ] || return 1
+	while [ "$#" -gt 0 ]; do
+		[ "$1" = 00000000 ] && [ "$3" = 00000001 ] || return 1
+		[ "$((0x$2))" -le 987 ] || return 1
+		printf '%s ' "$((0x$2 + 32))"
+		shift 3
+	done
+}
+
+# Require a unique action, GICv2/GICv3 and a matching live OF vector.
+irq_intid() {
+	local path="$sys/kernel/irq/$1" chip intid
+	[ "$(cat "$path/actions" 2>/dev/null)" = DP_EXT_IRQ ] || return 1
+	chip=$(cat "$path/chip_name" 2>/dev/null) || return 1
+	case "$chip" in GIC|GICv2|GICv3|GIC-0) ;; *) return 1;; esac
+	intid=$(cat "$path/hwirq" 2>/dev/null) || return 1
+	case "$intid" in ''|*[!0-9]*) return 1;; esac
+	case " $intids " in *" $intid "*) printf '%s\n' "$intid";; *) return 1;; esac
+}
+
+select_cpu() {
+	local cpu="$1" online
+	online=$(cat "$sys/devices/system/cpu/online") || return 1
+	awk -v wanted="$cpu" -v online="$online" 'BEGIN {
+		if (wanted !~ /^(0|[1-9][0-9]*)$/) exit 1
+		n = split(online, ranges, ",")
+		for (i = 1; i <= n; i++) {
+			if (ranges[i] !~ /^[0-9]+(-[0-9]+)?$/) exit 1
+			k = split(ranges[i], limits, "-")
+			first = limits[1] + 0
+			last = (k == 1 ? first : limits[2] + 0)
+			if (last < first) exit 1
+			count += last - first + 1
+			if (wanted + 0 >= first && wanted + 0 <= last) found = 1
+		}
+		exit !(found && count >= 2)
+	}'
+}
+
+write_affinity() {
+	(printf '%s\n' "$1" > "$2") 2>/dev/null
+}
+
+restore_irqs() {
+	local keep_cpu="$1" record irq saved_intid old applied now failed=0
+	for record in "$state"/irq.*; do
+		[ -f "$record" ] || continue
+		read -r saved_intid old applied < "$record" || continue
+		irq=${record##*.}
+		if [ "$(irq_intid "$irq")" != "$saved_intid" ]; then
+			rm -f "$record"
+			continue
+		fi
+		if ! IFS= read -r now < "$proc/irq/$irq/smp_affinity_list"; then
+			failed=1
+			continue
+		fi
+		if [ "$now" != "$applied" ]; then
+			rm -f "$record"
+		elif [ "$applied" != "$keep_cpu" ]; then
+			if write_affinity "$old" "$proc/irq/$irq/smp_affinity_list"; then
+				rm -f "$record"
+			else
+				logger -t ax23-radio "IRQ $irq rollback rejected by kernel"
+				failed=1
+			fi
+		fi
+	done
+	return "$failed"
+}
+
+pin_irqs() {
+	local cpu="$1" irq intid file old hint default mask
+	default=$(cat "$proc/irq/default_smp_affinity" 2>/dev/null) || return 0
+	[ -n "$default" ] || return 0
+	for file in "$proc"/irq/[0-9]*/smp_affinity_list; do
+		[ -w "$file" ] || continue
+		irq=${file%/*}
+		irq=${irq##*/}
+		intid=$(irq_intid "$irq") || continue
+		[ ! -e "$state/irq.$irq" ] || continue
+		hint=$(cat "$proc/irq/$irq/affinity_hint" 2>/dev/null) || continue
+		case "$hint" in ''|*[!0,]*) continue;; esac
+		mask=$(cat "$proc/irq/$irq/smp_affinity" 2>/dev/null) || continue
+		[ "$mask" = "$default" ] || continue
+		IFS= read -r old < "$file" || continue
+		case "$old" in ''|*[!0-9,-]*) continue;; esac
+		[ "$old" != "$cpu" ] || continue
+		printf '%s %s %s\n' "$intid" "$old" "$cpu" > "$state/pending" &&
+			mv -f "$state/pending" "$state/irq.$irq" || return 1
+		# Linux write_irq_affinity rejects managed/no-balancing lines.
+		if ! write_affinity "$cpu" "$file"; then
+			rm -f "$state/irq.$irq"
+		fi
+	done
+}
+
+main() {
+	local cpu= intids= system_leds=
+	[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = 'tplink,archer-ax23-v2' ] || return 0
+	umask 077
+	mkdir -p "$state" || return 1
+	exec 9>"$state/lock" || return 1
+	flock -x 9 || return 1
+
+	case "$1" in
+		start) touch "$state/running" || return 1;;
+		event) [ -e "$state/running" ] || return 0;;
+		stop) rm -f "$state/running";;
+		*) return 2;;
+	esac
+
+	if [ "$1" != stop ]; then
+		if [ "$(uci -q get 'system.@system[-1].leds_off')" != 1 ]; then
+			. /lib/functions.sh
+			config_load system
+			config_foreach led_override led
+			bind_led 2g
+			bind_led 5g
+		fi
+		if [ "$(uci -q get ax23_radio.tuning.irq_enabled)" = 1 ]; then
+			cpu=$(uci -q get ax23_radio.tuning.irq_cpu)
+			select_cpu "$cpu" || cpu=
+		fi
+	fi
+	intids=$(radio_intids) || return 0
+	restore_irqs "$cpu" || return 1
+	if [ -n "$cpu" ]; then
+		pin_irqs "$cpu"
+	fi
+}
+
+main "$@"
