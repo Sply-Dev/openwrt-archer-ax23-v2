@@ -40,7 +40,7 @@ over MDIO as `RTL8367S-VB` on physical hardware boots (v0.2 through v0.4-3).
 
 ## 2. ath11k / Q6 calibration, board data (`-12`), and regdomain handling
 
-**Status:** `[VERIFIED]` host-side root cause of the `-12` board-file error and `ath11k_remove_regdomain` corruption proven by rootfs/kernel source trace and byte-level inspection of physical `0:ART` dumps (`v0.6-test`); `[OPEN]` (unverified on hardware) physical hardware boot of the integrated `v0.6-test` image to confirm whether dual-radio initialization and RF performance work on the device.
+**Status:** `[RESOLVED]` on physical hardware (`v0.6` / `v0.7` / `v0.7-1`). Both radios (`IPQ5018` 2.4 GHz and `QCN6122` 5 GHz) initialize cleanly in `fw_mem_mode = 2` with the `0:ART`-derived `board-2.bin` files, matching stock TX power (`26.00 dBm` on 5 GHz HE80) and factory MAC offsets (`label_mac - 1` / `- 2`). The root-cause analysis below is kept for reference.
 
 ### 2.1. Root cause of the QMI board-file fetch `-12` (`-ENOMEM`) error (`[VERIFIED]`)
 
@@ -226,9 +226,7 @@ cleanly handled through phylink PCS.
 
 ## 9. Boot slot selection mechanism
 
-`[OPEN]` The dual-boot A/B layout uses `fw_setenv tp_boot_idx <0|1>` against the U-Boot
-environment partition (`APPSBLENV`). Implementation and testing of `platform.sh`
-sysupgrade logic for permanent NAND installation is tracked for future releases.
+`[RESOLVED]` on physical hardware (`v0.7` / `v0.7-1`). The dual-boot A/B layout uses `fw_setenv tp_boot_idx <0|1>` against `0:APPSBLENV` (`0x0`, size `0x40000`, erase `0x20000`, configured via patch `0017`). Patch `0021` adds `tplink,archer-ax23-v2` to `platform.sh` following the `mercusys,mr80x-v2` pattern (flashes the inactive slot and flips `tp_boot_idx` only after flashing succeeds). Live A/B `sysupgrade` via LuCI (`v0.7` Slot 1 -> `v0.7-1` Slot 0, Keep settings) and stock TP-Link HTTP recovery are both verified on hardware.
 
 ## 10. `pause` on the GMAC1/CPU-port fixed-link
 

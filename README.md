@@ -7,23 +7,31 @@ This repository tracks an in-progress OpenWrt port for the **TP-Link Archer AX23
 (hardware version `v2.0`, Qualcomm IPQ5018 / 256MB RAM - not to be confused with the
 AX23 v1, which is MediaTek MT7621-based and already officially supported by OpenWrt).
 
-> **Status (2026-11-20): v0.5-test validated on physical hardware.** The port boots
-> from RAM via U-Boot/TFTP. The 2.5 Gbit/s HSGMII trunk between the CPU and the
-> RTL8367S-VB switch (EXT0/SDS0) now locks reliably on every boot, including cold boots
-> from power-off. v0.5 adds a UNIPHY PCS preconfiguration at GMAC probe time (patch
-> `0006`, a manual rebase of openwrt/openwrt#26597). LAN-to-WAN client routing with
-> automatic DHCP was confirmed, with a speedtest of 444.95 Mbps down / 100.35 Mbps up.
-> Test source: Veraxis, physical hardware, 2026-11-20. See
-> [`docs/TESTING.md`](docs/TESTING.md) for the full test log.
+> **Status (2026-11-29): v0.7-1 validated on physical hardware.** The port runs
+> persistently from NAND flash on a retail Archer AX23 v2 with LuCI, SSH, Ethernet
+> (2.5 Gbps HSGMII trunk to the RTL8367S-VB switch), dual-radio Wi-Fi 6 (`IPQ5018`
+> 2.4 GHz + `QCN6122` 5 GHz), solid-link front panel LEDs, and native A/B `sysupgrade`
+> via LuCI.
 >
-> Patch `0006` (`qca_uniphy_pcs_preconfig()`) is included in this tree. For `v0.6-test`,
-> patches `0007` through `0017` integrate the `ath11k` low-memory / Q6 multi-PD recovery
-> series (with the `wcss_pd_put_rpd()` refcount fix), `caldata.sh` / `hostapd.uc` /
-> `uboot-envtools` fixes, and the `ipq-wifi-tplink_archer-ax23-v2` board-data package hook.
-> The host-side rootfs gap behind the earlier `-12` (`-ENOMEM`) board-file error and the
-> `0:ART` regdomain layout are `[VERIFIED]` by source and partition-dump inspection; runtime
-> Wi-Fi operation on physical hardware remains `[OPEN]` pending `v0.6-test` RAM-boot testing.
-> Persistent installation to NAND flash and `sysupgrade` remain unvalidated.
+> Key hardware-verified milestones since v0.5:
+> - **Dual-radio Wi-Fi 6 (`v0.6`):** Both radios initialize cleanly in `fw_mem_mode = 2`
+>   with `0:ART`-derived `board-2.bin` files, matching stock TX power (`26.00 dBm` on
+>   5 GHz HE80, `19.00 dBm` on 2.4 GHz) and factory MAC offsets (`label_mac - 1` / `- 2`).
+> - **Performance & tuning (`v0.7` / `v0.7-1`, patches `0018`-`0021`):** Pinning QCN6122
+>   IRQs to `CPU1` (`ax23-smp-affinity`) with Software Flow Offloading and Packet Steering
+>   pushed 5 GHz Wi-Fi throughput from 250 Mbps to **480 Mbps down / 230 Mbps up**
+>   (pre-NSS, saturating a 500 Mbps ISP line).
+> - **Memory headroom (`v0.7-1`):** Reclaiming `tz_apps`, `bootloader`, and `sbl` from
+>   `reserved-memory` (+7 MiB) and stripping unused USB/RTC/ext4 packages leaves
+>   **~65 MiB available RAM** out of 186.77 MiB at steady state with both Wi-Fi 6 APs,
+>   LuCI, and SSH active. A 14-hour overnight burn-in passed with zero crashes or leaks.
+> - **Persistent NAND & A/B `sysupgrade` (`v0.7` -> `v0.7-1`):** First live A/B
+>   `sysupgrade` via LuCI (`mtd12` -> `mtd11`, Keep settings enabled) completed in ~48 s,
+>   flipped `tp_boot_idx`, and preserved all configuration while leaving the previous slot
+>   intact as fallback. Stock TP-Link HTTP recovery was also verified from OpenWrt.
+>
+> See [`docs/TESTING.md`](docs/TESTING.md) for the full hardware test log and
+> [`docs/BUILD.md`](docs/BUILD.md) for build instructions.
 
 
 <div align="center">
@@ -91,12 +99,13 @@ vendor-supplied kernel module.
 
 | Component | Status |
 |---|---|
-| Boot | Confirmed on physical hardware through v0.5 via U-Boot/TFTP (RAM boot only). Persistent installation to flash and `sysupgrade` remain unvalidated |
-| Ethernet switch (RTL8367 family D) | Switch detected and initialized successfully. CPU link established at 2.5 Gbps (HSGMII trunk confirmed from four independent sources). `br-lan` membership and LAN-to-LAN forwarding confirmed on physical hardware (v0.3). Direct WAN external connectivity confirmed on physical hardware through successful external ping tests from the router (v0.4-2 / v0.4-3). `[REPORTED]` in v0.5 (Veraxis, physical hardware, 2026-11-20): the 2.5G trunk locks at 2.56 s and stays stable, with 3/3 cold boots and 2/2 soft reboots clean after the UNIPHY PCS preconfiguration. LAN-to-WAN client routing with DHCP confirmed. Formal multi-client throughput testing (iperf3) has not been done |
-| Default network roles | Factory MAC retrieval and network interface assignment implemented and verified on physical hardware (v0.4-3). Following the preinit mount fix, `tp_data` is automatically mounted and the factory MAC from `default-mac` is correctly assigned to `br-lan` and `wan` (MAC+1), matching the router label |
-| 2.4 GHz and 5 GHz Wi-Fi | Board-data loading failed with error `-12` (`-ENOMEM`) in v0.1-v0.5. Source and rootfs inspection `[VERIFIED]` that those images shipped no `board-2.bin` for this device (triggering the kernel firmware user-helper fallback, which returns `-ENOMEM` when closed with 0 bytes) and that `0:ART` offset `0x34` is already `0x0000` from the factory. `v0.6-test` integrates `ipq-wifi-tplink_archer-ax23-v2`, low-memory `ath11k` ring sizing (`0007`-`0011`, `0013`), Q6 multi-PD recovery (`0012`), and regdomain preservation (`0001`, `0014`). Runtime radio bring-up on physical hardware remains `[OPEN]` (unverified on hardware) pending `v0.6-test` testing |
-| LEDs / buttons | All 7 LED nodes confirmed `GPIO_ACTIVE_HIGH` from live OEM device tree. LAN and WAN `netdev` link/activity triggers confirmed working on physical hardware (v0.4-2). Amber WAN LED connectivity logic (OEM `ledctrl` daemon) is a known limitation - not implemented |
-| MAC address assignment | Resolved and verified on physical hardware (v0.4-3). U-Boot leaves ART MAC fields as erased flash (`0xFF`). Factory MAC resides in `tp_data/default-mac`; preinit script mounts `tp_data` automatically at boot, correctly populating `br-lan` and `wan` without manual intervention |
+| Boot & NAND persistence | `[VERIFIED]` on physical hardware. RAM boot via U-Boot/TFTP validated through v0.5. Persistent NAND boot (`squashfs-factory.ubi`), A/B slot switching (`tp_boot_idx`), native LuCI A/B `sysupgrade` (`v0.7` -> `v0.7-1`, patch `0021`), and TP-Link HTTP recovery are all confirmed on physical hardware |
+| Ethernet switch (RTL8367 family D) | `[VERIFIED]` / `[REPORTED]`. Switch detected as RTL8367S-VB (`0x6642`), 2.5 Gbps HSGMII trunk locks at ~2.56 s across cold and soft reboots (patch `0006` + `777-01..10`). LAN-to-WAN routing with DHCP validated at 420-445 Mbps down (CPU-only, pre-NSS) |
+| Default network roles | `[VERIFIED]` on physical hardware. `lan1`-`lan4` grouped in `br-lan`, `wan` on WAN port; `tp_data` mounts automatically in preinit and assigns factory MACs (`br-lan` = `label_mac`, `wan` = `label_mac + 1`) |
+| 2.4 GHz and 5 GHz Wi-Fi | `[VERIFIED]` on physical hardware (`v0.6` / `v0.7` / `v0.7-1`). Both `IPQ5018` (2.4 GHz, `label_mac - 1`) and `QCN6122` (5 GHz, `label_mac - 2`, HE80, `26.00 dBm`) run live APs simultaneously in `fw_mem_mode = 2` using `0:ART`-derived `board-2.bin`. With `ax23-smp-affinity` + Software Flow Offloading + Packet Steering, 5 GHz hits 480 Mbps down / 230 Mbps up (pre-NSS) |
+| Memory headroom (256 MB RAM) | `[VERIFIED]` on physical hardware (`v0.7-1`). `MemTotal` is 186.77 MiB after reclaiming 7 MiB from unused `reserved-memory` nodes (`tz_apps`, `bootloader`, `sbl`). Steady-state `MemAvailable` sits around 63-65 MiB with both Wi-Fi 6 APs, LuCI, and SSH running; 14-hour burn-in and 3x `wifi reload` checks showed no leak |
+| LEDs / buttons | `[VERIFIED]` on physical hardware (`v0.7`). All 7 LEDs are `GPIO_ACTIVE_HIGH`. Front panel `white:power`, `white:lan`, `white:wan`, `white:wlan2g`, and `white:wlan5g` stay solid ON on link (`mode='link'` in patch `0005`). Amber WAN LED logic (OEM `ledctrl`) is not implemented |
+| MAC address assignment | `[VERIFIED]` on physical hardware. Factory MAC is read from `/tmp/tp_data/default-mac` during preinit (`br-lan` = base, `wan` = base + 1, 2.4 GHz = base - 1, 5 GHz = base - 2) |
 
 The OEM running configuration uses a forced speed of 2500, and a 312.5 MHz
 UNIPHY/GMAC clock was measured on stock hardware. Its DTB also contains

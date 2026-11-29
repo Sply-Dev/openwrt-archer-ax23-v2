@@ -1,6 +1,6 @@
 # Build instructions
 
-These instructions describe how to reproduce the OpenWrt build for the TP-Link Archer AX23 v2. They cover **building the firmware images, not flashing them**. See `TESTING.md` for the current hardware-validation status. The port has been validated on physical hardware through v0.5 using initramfs booted from RAM via U-Boot/TFTP.
+These instructions describe how to reproduce the OpenWrt build for the TP-Link Archer AX23 v2. See `TESTING.md` for the current hardware-validation status. The port has been validated on physical hardware through `v0.7-1`, including persistent NAND installation (`squashfs-factory.ubi`), dual-radio Wi-Fi 6, and native A/B `sysupgrade` via LuCI.
 
 ## Prerequisites
 
@@ -167,17 +167,13 @@ openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2-squashfs-sysupgrade.bin
 openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2.manifest
 ```
 
-### Flashing restrictions
+### Flashing and upgrade notes
 
-**Generating an image does not mean that it is safe to flash.**
+- **First-time testing:** Start with a RAM-only TFTP boot (`initramfs-uImage.itb`) if you have UART access and want to verify behavior without touching NAND.
+- **Persistent NAND installation (`squashfs-factory.ubi`):** Validated on physical hardware by flashing the inactive slot (`mtd11` or `mtd12`) with `ubiformat` and switching `tp_boot_idx` via `fw_setenv`. Keep a backup of the stock TP-Link firmware image on hand; TP-Link's stock HTTP recovery works from OpenWrt if you ever need to restore factory firmware.
+- **Upgrades from `v0.7` onward (`squashfs-sysupgrade.bin`):** Native A/B `sysupgrade` (via LuCI or CLI) is supported via patch `0021` (`platform.sh`). It flashes the inactive slot and only flips `tp_boot_idx` after flashing succeeds, leaving the previous slot as fallback. Do **not** run `sysupgrade` from builds older than `v0.7` (they lack the `tplink,archer-ax23-v2` case in `platform.sh`).
 
-The port has been validated in hardware through v0.5 via non-persistent initramfs RAM boots (loaded via U-Boot/TFTP). Persistent NAND installation has not been validated.
-
-- The `squashfs-factory.ubi` and `squashfs-sysupgrade.bin` images are **not authorized for flashing**.
-- Do not write any generated image to NAND or attempt a persistent installation. Dual-boot A/B partition switching (`tp_boot_idx`) is not yet implemented or tested in `platform.sh`.
-- Always verify hardware behavior using RAM-only initramfs boots (`initramfs-uImage.itb`) before considering any flash operations.
-
-Read `TESTING.md` before attempting any hardware testing.
+Read `TESTING.md` before flashing.
 
 ## Known build-time caveats
 
@@ -186,19 +182,23 @@ Read `TESTING.md` before attempting any hardware testing.
 - `CONFIG_SERIAL_AMBA_PL011` / `_CONSOLE` were enabled in `target/linux/qualcommax/config-6.18` specifically to allow booting the initramfs image under QEMU's `virt` machine for userspace-level smoke testing. **This does not exercise the IPQ5018 SoC, RTL8367 switch, NAND, or either radio.** A QEMU boot only demonstrates that the initramfs userspace itself is not broken. See `TESTING.md`.
 - Wi-Fi compatibility was deliberately outside early testing scope (v0.1 through v0.5). While caldata offsets (0x1000 for IPQ5018 and 0x26800 for QCN6122 in `0:ART`) were confirmed bit-for-bit against hardware dumps, earlier builds lacked `board-2.bin` packages and low-memory `ath11k` ring sizing. See the `v0.6-wifi-integration` section below and `docs/KNOWN-ISSUES.md`, Section 2.
 
-## 6. `v0.6-wifi-integration`: UNIPHY preconfig (`0006`) and Wi-Fi / Q6 recovery series (`0007`–`0017`)
+## 6. UNIPHY preconfig (`0006`), Wi-Fi / Q6 recovery (`0007`–`0017`), and `v0.7` tuning / A/B `sysupgrade` (`0018`–`0021`)
 
-After applying patches `0001` through `0005` and adding the device definition snippet to `target/linux/qualcommax/image/ipq50xx.mk` (Section 2), apply the v0.5 UNIPHY PCS preconfiguration patch (`0006`) and the `v0.6-wifi-integration` patches (`0007` through `0017`) at the OpenWrt source root:
+After applying patches `0001` through `0005` and adding the device definition snippet to `target/linux/qualcommax/image/ipq50xx.mk` (Section 2), apply patches `0006` through `0021` at the OpenWrt source root:
 
 ```sh
-git apply --check /path/to/ax23v2-public/patches/0006-qualcommax-ipq50xx-uniphy-pcs-preconfig.patch && \
-git apply /path/to/ax23v2-public/patches/0006-qualcommax-ipq50xx-uniphy-pcs-preconfig.patch
-
-for p in /path/to/ax23v2-public/patches/000{7..9}-*.patch \
-         /path/to/ax23v2-public/patches/001{0..7}-*.patch; do
+for p in /path/to/ax23v2-public/patches/000{6..9}-*.patch \
+         /path/to/ax23v2-public/patches/001{0..9}-*.patch \
+         /path/to/ax23v2-public/patches/002{0..1}-*.patch; do
     git apply --check "$p" && git apply "$p"
 done
 ```
+
+What `0018`–`0021` add on top of `v0.6`:
+- `0018`: `/etc/init.d/ax23-smp-affinity` to pin QCN6122 IRQs to `CPU1` at boot.
+- `0019`: `/etc/sysctl.d/99-ax23-vm.conf` (`vm.min_free_kbytes = 8192`) and `99-ax23-network-tuning` (`flow_offloading=1`, `packet_steering=1`).
+- `0020`: strips unused USB, RTC, and ext4 packages from `DEVICE_PACKAGES` (`ipq50xx.mk`).
+- `0021`: adds `tplink,archer-ax23-v2` A/B `sysupgrade` support to `platform.sh` (`mercusys,mr80x-v2` pattern).
 
 ### Supplying local `board-2.bin` files for `ipq-wifi-tplink_archer-ax23-v2` (patch `0015`)
 

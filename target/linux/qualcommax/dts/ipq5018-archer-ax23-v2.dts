@@ -86,6 +86,12 @@
 		bootargs-append = " root=/dev/ubiblock0_1 coherent_pool=2M";
 	};
 
+	reserved-memory {
+		/delete-node/ tz_apps@4a400000;
+		/delete-node/ bootloader@4a800000;
+		/delete-node/ sbl@4aa00000;
+	};
+
 	keys {
 		compatible = "gpio-keys";
 		pinctrl-0 = <&button_pins>;
@@ -136,21 +142,11 @@
 		led-wifi-5g {
 			label = "white:wlan5g";
 			gpios = <&tlmm 11 GPIO_ACTIVE_HIGH>;
-			linux,default-trigger = "phy0tpt";
 		};
 
-		/*
-		 * phy1tpt is inferred, not boot-tested: &wifi (2.4GHz)
-		 * is registered before &wifi1 (5GHz) in this DTS, and
-		 * the 5GHz LED above already uses phy0tpt, so phy1 is
-		 * assumed to map to the 2.4GHz radio by registration
-		 * order. Confirm against actual phy0/phy1 enumeration
-		 * on first real boot with both radios up.
-		 */
 		led-wifi-2g {
 			label = "white:wlan2g";
 			gpios = <&tlmm 33 GPIO_ACTIVE_HIGH>;
-			linux,default-trigger = "phy1tpt";
 		};
 	};
 };
