@@ -21,10 +21,12 @@ define Build/Compile
 endef
 
 define Package/ax23-radio/install
-	$(INSTALL_DIR) $(1)/etc/config $(1)/etc/init.d $(1)/usr/libexec $(1)/usr/sbin \
+	$(INSTALL_DIR) $(1)/etc/config $(1)/etc/init.d $(1)/etc/uci-defaults \
+		$(1)/usr/libexec $(1)/usr/sbin \
 		$(1)/etc/hotplug.d/ieee80211 $(1)/etc/hotplug.d/net
 	$(INSTALL_CONF) ./files/ax23_radio.config $(1)/etc/config/ax23_radio
 	$(INSTALL_BIN) ./files/ax23-radio.init $(1)/etc/init.d/ax23-radio
+	$(INSTALL_BIN) ./files/99-ax23-migrate-wifi-leds $(1)/etc/uci-defaults/99-ax23-migrate-wifi-leds
 	$(INSTALL_BIN) ./files/ax23-radio.hotplug $(1)/etc/hotplug.d/ieee80211/90-ax23-radio
 	$(INSTALL_BIN) ./files/ax23-radio.hotplug $(1)/etc/hotplug.d/net/90-ax23-radio
 	$(INSTALL_BIN) ./files/ax23-radio $(1)/usr/libexec/ax23-radio

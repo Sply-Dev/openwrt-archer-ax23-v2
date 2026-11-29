@@ -45,10 +45,18 @@ bind_led() {
 		printf '%s\n' "$selected" > "$led/device_name" || return 0
 	fi
 	[ -n "$selected" ] || return 0
-	for attr in link rx tx; do
-		[ -w "$led/$attr" ] || continue
-		[ "$(cat "$led/$attr")" = 1 ] || printf '%s\n' 1 > "$led/$attr"
-	done
+	if [ "$led_mode" = activity ]; then
+		for attr in link rx tx; do
+			[ -w "$led/$attr" ] || continue
+			[ "$(cat "$led/$attr")" = 1 ] || printf '%s\n' 1 > "$led/$attr"
+		done
+	else
+		[ -w "$led/link" ] && { [ "$(cat "$led/link")" = 1 ] || printf '%s\n' 1 > "$led/link"; }
+		for attr in rx tx; do
+			[ -w "$led/$attr" ] || continue
+			[ "$(cat "$led/$attr")" = 0 ] || printf '%s\n' 0 > "$led/$attr"
+		done
+	fi
 }
 
 # QCN6122 hybrid AHB enumerates MSI vectors from flat GIC SPI cells.
@@ -71,9 +79,15 @@ radio_intids() {
 }
 
 # Require a unique action, GICv2/GICv3 and a matching live OF vector.
+# Second arg (allow_ce=1) also allows QCN6122 ce1/ce2 lines from the same OF node.
 irq_intid() {
-	local path="$sys/kernel/irq/$1" chip intid
-	[ "$(cat "$path/actions" 2>/dev/null)" = DP_EXT_IRQ ] || return 1
+	local path="$sys/kernel/irq/$1" allow_ce="${2:-0}" action chip intid
+	action=$(cat "$path/actions" 2>/dev/null) || return 1
+	case "$action" in
+		DP_EXT_IRQ) ;;
+		ce1|ce2) [ "$allow_ce" = 1 ] || return 1;;
+		*) return 1;;
+	esac
 	chip=$(cat "$path/chip_name" 2>/dev/null) || return 1
 	case "$chip" in GIC|GICv2|GICv3|GIC-0) ;; *) return 1;; esac
 	intid=$(cat "$path/hwirq" 2>/dev/null) || return 1
@@ -105,12 +119,12 @@ write_affinity() {
 }
 
 restore_irqs() {
-	local keep_cpu="$1" record irq saved_intid old applied now failed=0
+	local keep_cpu="$1" record irq saved_intid old applied now still_eligible failed=0
 	for record in "$state"/irq.*; do
 		[ -f "$record" ] || continue
 		read -r saved_intid old applied < "$record" || continue
 		irq=${record##*.}
-		if [ "$(irq_intid "$irq")" != "$saved_intid" ]; then
+		if [ "$(irq_intid "$irq" 1)" != "$saved_intid" ]; then
 			rm -f "$record"
 			continue
 		fi
@@ -118,9 +132,13 @@ restore_irqs() {
 			failed=1
 			continue
 		fi
+		still_eligible=0
+		if [ -n "$keep_cpu" ] && [ "$(irq_intid "$irq" "$irq_include_ce")" = "$saved_intid" ]; then
+			still_eligible=1
+		fi
 		if [ "$now" != "$applied" ]; then
 			rm -f "$record"
-		elif [ "$applied" != "$keep_cpu" ]; then
+		elif [ "$applied" != "$keep_cpu" ] || [ "$still_eligible" != 1 ]; then
 			if write_affinity "$old" "$proc/irq/$irq/smp_affinity_list"; then
 				rm -f "$record"
 			else
@@ -140,7 +158,7 @@ pin_irqs() {
 		[ -w "$file" ] || continue
 		irq=${file%/*}
 		irq=${irq##*/}
-		intid=$(irq_intid "$irq") || continue
+		intid=$(irq_intid "$irq" "$irq_include_ce") || continue
 		[ ! -e "$state/irq.$irq" ] || continue
 		hint=$(cat "$proc/irq/$irq/affinity_hint" 2>/dev/null) || continue
 		case "$hint" in ''|*[!0,]*) continue;; esac
@@ -159,7 +177,7 @@ pin_irqs() {
 }
 
 main() {
-	local cpu= intids= system_leds= wifi_devices=
+	local cpu= intids= system_leds= wifi_devices= led_mode=link irq_include_ce=0
 	[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = 'tplink,archer-ax23-v2' ] || return 0
 	umask 077
 	mkdir -p "$state" || return 1
@@ -174,6 +192,8 @@ main() {
 	esac
 
 	if [ "$1" != stop ]; then
+		led_mode=$(uci -q get ax23_radio.tuning.led_mode)
+		[ -n "$led_mode" ] || led_mode=link
 		if [ "$(uci -q get 'system.@system[-1].leds_off')" != 1 ]; then
 			. /lib/functions.sh
 			config_load system
@@ -197,6 +217,7 @@ main() {
 		if [ "$(uci -q get ax23_radio.tuning.irq_enabled)" = 1 ]; then
 			cpu=$(uci -q get ax23_radio.tuning.irq_cpu)
 			select_cpu "$cpu" || cpu=
+			[ "$(uci -q get ax23_radio.tuning.irq_include_ce)" = 1 ] && irq_include_ce=1
 		fi
 	fi
 	intids=$(radio_intids) || return 0

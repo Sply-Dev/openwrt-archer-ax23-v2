@@ -12,8 +12,10 @@ show_uci 'network.@globals[0].packet_steering'
 show_uci 'network.@globals[0].steering_flows'
 show_uci 'firewall.@defaults[0].flow_offloading'
 show_uci 'firewall.@defaults[0].flow_offloading_hw'
+show_uci 'ax23_radio.tuning.led_mode'
 show_uci 'ax23_radio.tuning.irq_enabled'
 show_uci 'ax23_radio.tuning.irq_cpu'
+show_uci 'ax23_radio.tuning.irq_include_ce'
 
 for name in packet_steering firewall sqm uhttpd rpcd dropbear; do
 	[ -x "/etc/init.d/$name" ] || continue

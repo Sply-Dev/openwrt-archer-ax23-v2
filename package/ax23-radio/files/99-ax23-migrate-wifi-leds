@@ -1,0 +1,33 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Migrate built-in v0.7-1 static Wi-Fi LED entries (phy0-ap0/phy1-ap0) to
+# dynamic OF-alias management by ax23-radio, while preserving any custom
+# user-modified LED definitions in /etc/config/system.
+
+[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = 'tplink,archer-ax23-v2' ] || exit 0
+
+. /lib/functions.sh
+
+changed=0
+
+migrate_led() {
+	local sec="$1" sysfs trigger dev mode
+	config_get sysfs "$sec" sysfs
+	config_get trigger "$sec" trigger
+	config_get dev "$sec" dev
+	config_get mode "$sec" mode
+
+	if [ "$trigger" = "netdev" ] && [ "$mode" = "link" ]; then
+		if { [ "$sysfs" = "white:wlan2g" ] && [ "$dev" = "phy0-ap0" ]; } || \
+		   { [ "$sysfs" = "white:wlan5g" ] && [ "$dev" = "phy1-ap0" ]; }; then
+			uci -q delete "system.$sec"
+			changed=1
+		fi
+	fi
+}
+
+config_load system
+config_foreach migrate_led led
+
+[ "$changed" = 1 ] && uci -q commit system
+exit 0

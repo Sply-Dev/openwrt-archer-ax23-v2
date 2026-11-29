@@ -21,31 +21,7 @@ assert source.count(marker) == 1
 target.write_text(source.replace(marker, "define Device/tplink_archer-ax23-v2" + definition + "\n" + marker))
 PY
 
-normalized=$(mktemp)
-trap 'rm -f "$normalized"' EXIT
 for patch in "$port"/patches/00*.patch; do
-	if [[ ${patch##*/} == 0015-* ]]; then
-		# git apply rejects the published empty-file record. Recreate
-		# that empty file separately and apply every functional hunk.
-		python3 - "$patch" > "$normalized" <<'PY'
-from pathlib import Path
-import sys
-
-lines = Path(sys.argv[1]).read_text().splitlines(keepends=True)
-for i, line in enumerate(lines):
-    if line.startswith("diff --git ") and line.rstrip().endswith("/files/.keep"):
-        assert lines[i+1].strip() == "new file mode 100644"
-        assert lines[i+2].strip() == "index 0000000000..e69de29bb2"
-        del lines[i:i+3]
-        break
-else:
-    raise SystemExit("Expected empty .keep diff missing")
-sys.stdout.writelines(lines)
-PY
-		mkdir -p package/firmware/ipq-wifi-tplink-archer-ax23-v2/files
-		touch package/firmware/ipq-wifi-tplink-archer-ax23-v2/files/.keep
-		patch=$normalized
-	fi
 	git apply --check --ignore-space-change "$patch"
 	git apply --ignore-space-change "$patch"
 done

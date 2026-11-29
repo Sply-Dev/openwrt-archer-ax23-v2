@@ -11,8 +11,11 @@ ROOT = Path(__file__).resolve().parents[2]
 FILES = ROOT / "package/ax23-radio/files"
 
 
+SHELL_CMD = ["busybox", "sh"] if shutil.which("busybox") else ["sh"]
+
+
 @unittest.skipUnless(os.name == "posix" and all(shutil.which(cmd) for cmd in
-                     ("busybox", "flock", "hexdump")), "requires Linux host utilities")
+                     ("flock", "hexdump")), "requires Linux host utilities")
 class RadioService(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
@@ -101,7 +104,7 @@ config_get() { led=$(cat "$TEST_ROOT/override"); }
         return self.root / path
 
     def run_service(self, action):
-        subprocess.run(["busybox", "sh", self.script, action], check=True,
+        subprocess.run([*SHELL_CMD, self.script, action], check=True,
                        env=self.env, capture_output=True, text=True)
         if self.uci_log.exists():
             self.assertTrue(all(line.startswith("-q get ") for line in
@@ -204,7 +207,7 @@ config_get() { led=$(cat "$TEST_ROOT/override"); }
         ):
             with self.subTest(subsystem=subsystem, action=action, device_type=device_type):
                 env = dict(self.env, SUBSYSTEM=subsystem, ACTION=action, DEVTYPE=device_type)
-                result = subprocess.run(["busybox", "sh", hotplug], check=True,
+                result = subprocess.run([*SHELL_CMD, hotplug], check=True,
                                         env=env, capture_output=True, text=True)
                 self.assertEqual(result.stdout, expected)
 
@@ -236,9 +239,22 @@ phy#7
         self.assertEqual((led5 / "device_name").read_text(), "a5-guest\n")
         for led in (led2, led5):
             self.assertEqual((led / "trigger").read_text(), "netdev\n")
+            self.assertEqual((led / "link").read_text(), "1\n")
+            self.assertEqual((led / "rx").read_text(), "0\n")
+            self.assertEqual((led / "tx").read_text(), "0\n")
+            (led / "trigger").write_text("[netdev] none\n")
+
+        self.uci("led_mode", "activity")
+        self.run_service("event")
+        for led in (led2, led5):
             for mode in ("link", "rx", "tx"):
                 self.assertEqual((led / mode).read_text(), "1\n")
-            (led / "trigger").write_text("[netdev] none\n")
+        self.uci("led_mode", "link")
+        self.run_service("event")
+        for led in (led2, led5):
+            self.assertEqual((led / "link").read_text(), "1\n")
+            self.assertEqual((led / "rx").read_text(), "0\n")
+            self.assertEqual((led / "tx").read_text(), "0\n")
 
         (self.root / "sys/class/net/a5-guest/phy80211").unlink()
         self.run_service("event")
@@ -257,6 +273,69 @@ phy#7
         self.run_service("event")
         self.assertEqual((led2 / "device_name").read_text(), "\n")
 
+    def test_ce_irq_opt_in_and_rollback(self):
+        dp = self.irq(97, intid=453, action="DP_EXT_IRQ")
+        ce1_5g = self.irq(64, intid=449, action="ce1")
+        ce2_5g = self.irq(65, intid=450, action="ce2")
+        ce1_2g = self.irq(40, intid=330, action="ce1")  # not in QCN6122 DT
+        self.uci("irq_include_ce", "0")
+        self.run_service("start")
+        self.assertEqual(dp.read_text(), "1\n")
+        self.assertEqual(ce1_5g.read_text(), "0-1\n")
+        self.assertEqual(ce2_5g.read_text(), "0-1\n")
+        self.assertEqual(ce1_2g.read_text(), "0-1\n")
+
+        self.uci("irq_include_ce", "1")
+        self.run_service("event")
+        self.assertEqual(dp.read_text(), "1\n")
+        self.assertEqual(ce1_5g.read_text(), "1\n")
+        self.assertEqual(ce2_5g.read_text(), "1\n")
+        self.assertEqual(ce1_2g.read_text(), "0-1\n")
+
+        self.uci("irq_include_ce", "0")
+        self.run_service("event")
+        self.assertEqual(dp.read_text(), "1\n")
+        self.assertEqual(ce1_5g.read_text(), "0-1\n")
+        self.assertEqual(ce2_5g.read_text(), "0-1\n")
+        self.assertFalse((self.state / "irq.64").exists())
+        self.assertFalse((self.state / "irq.65").exists())
+
+    def test_v071_led_migration_preserves_custom_entries(self):
+        mig_src = (FILES / "99-ax23-migrate-wifi-leds").read_text()
+        mig_src = mig_src.replace("/tmp/sysinfo/board_name", "$TEST_ROOT/board")
+        mig_src = mig_src.replace(". /lib/functions.sh", '. "$TEST_ROOT/mig_funcs.sh"')
+        mig = self.put("migrate", mig_src)
+        self.put("mig_funcs.sh", """config_load() { :; }
+config_foreach() {
+    for sec in led_wlan2g_def led_wlan5g_custom led_lan_def; do
+        "$1" "$sec"
+    done
+}
+config_get() {
+    case "$2:$3" in
+        led_wlan2g_def:sysfs) eval "$1='white:wlan2g'" ;;
+        led_wlan2g_def:trigger) eval "$1='netdev'" ;;
+        led_wlan2g_def:dev) eval "$1='phy0-ap0'" ;;
+        led_wlan2g_def:mode) eval "$1='link'" ;;
+        led_wlan5g_custom:sysfs) eval "$1='white:wlan5g'" ;;
+        led_wlan5g_custom:trigger) eval "$1='netdev'" ;;
+        led_wlan5g_custom:dev) eval "$1='phy1-ap0'" ;;
+        led_wlan5g_custom:mode) eval "$1='link tx rx'" ;;
+        led_lan_def:sysfs) eval "$1='white:lan'" ;;
+        led_lan_def:trigger) eval "$1='netdev'" ;;
+        led_lan_def:dev) eval "$1='br-lan'" ;;
+        led_lan_def:mode) eval "$1='link'" ;;
+    esac
+}
+""")
+        self.put("bin/uci", """#!/bin/sh
+printf '%s\\n' "$*" >> "$TEST_ROOT/mig-uci-log"
+""").chmod(0o755)
+        subprocess.run([*SHELL_CMD, mig], check=True, env=self.env,
+                       capture_output=True, text=True)
+        ops = (self.root / "mig-uci-log").read_text().splitlines()
+        self.assertEqual(ops, ["-q delete system.led_wlan2g_def", "-q commit system"])
+
 
 class BuildProfile(unittest.TestCase):
     def test_required_services_and_target_are_selected(self):
@@ -269,4 +348,7 @@ class BuildProfile(unittest.TestCase):
         }.issubset(profile))
         self.assertFalse(any("=n" in option for option in profile))
         config = (FILES / "ax23_radio.config").read_text()
-        self.assertIn("option irq_enabled '0'", config)
+        self.assertIn("option led_mode 'link'", config)
+        self.assertIn("option irq_enabled '1'", config)
+        self.assertIn("option irq_cpu '1'", config)
+        self.assertIn("option irq_include_ce '1'", config)

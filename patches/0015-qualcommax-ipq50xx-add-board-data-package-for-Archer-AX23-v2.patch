@@ -79,7 +79,11 @@ index 0000000000..eb1aa1e556
 +$(eval $(call BuildPackage,ipq-wifi-tplink_archer-ax23-v2))
 diff --git a/package/firmware/ipq-wifi-tplink-archer-ax23-v2/files/.keep b/package/firmware/ipq-wifi-tplink-archer-ax23-v2/files/.keep
 new file mode 100644
-index 0000000000..e69de29bb2
+index 0000000000..47c4f9b76a
+--- /dev/null
++++ b/package/firmware/ipq-wifi-tplink-archer-ax23-v2/files/.keep
+@@ -0,0 +1 @@
++# Place locally generated board-tplink_archer-ax23-v2.{ipq5018,qcn6122} here.
 diff --git a/target/linux/qualcommax/image/ipq50xx.mk b/target/linux/qualcommax/image/ipq50xx.mk
 index 1f87bd16f3..b6f4997fe4 100644
 --- a/target/linux/qualcommax/image/ipq50xx.mk
