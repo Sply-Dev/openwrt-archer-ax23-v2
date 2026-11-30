@@ -153,20 +153,22 @@ Source: project owner, physical retail TP-Link Archer AX23 v2 (2026-11-30), inte
 
 Source: project owner, physical retail TP-Link Archer AX23 v2 (2026-11-30), upgraded from `v0.7-2` via native LuCI A/B `sysupgrade` (Keep settings enabled).
 
-- **Event-driven WAN status LED (`patches/0005` + `patches/0023`, `[VERIFIED]`):**
+- **Event-driven 3-state WAN status LED (`patches/0005` + `patches/0023`):**
   - Removed the static `white:wan` `netdev` entry from `01_leds` (`patches/0005`) and added `/usr/libexec/ax23-wan-led`, `/etc/hotplug.d/iface/95-ax23-wan-led`, `/etc/init.d/ax23-wan-led` (`START=97`), and `/etc/uci-defaults/99-ax23-migrate-wan-led` (`patches/0023`).
-  - Physically the front panel LEDs are green (with `white:*` sysfs labels) and the offline WAN globe is amber (`amber:wan`, GPIO12). Controlling the pair together avoids lighting green and amber at the same time when physical link is present without a WAN IP.
-  - Hardware test confirmed: `99-ax23-migrate-wan-led` removed only the default `v0.7-1`/`v0.7-2` `led_wan` entry while keeping `led_lan` intact; `white:wan` (`[none]`, `1`) and `amber:wan` (`[none]`, `0`) came up clean; unplugging the WAN cable switched the globe immediately to solid amber and replugging restored solid green automatically.
-  - Also confirmed `IRQ 64` and `IRQ 65` pinned to `CPU1` (`1`), `73.60 MiB` available RAM right after boot, and `ax23-confirm-boot` translated to English for release builds.
+  - Physically the front panel LEDs are green (with `white:*` sysfs labels) and the WAN globe also has an amber LED (`amber:wan`, GPIO12). To match stock TP-Link behavior without background polling, `ax23-wan-led` uses 3 states driven by `ifup`/`ifdown`/`ifupdate`/`iflink` events and `/sys/class/net/wan/carrier`:
+    1. Cable unplugged (`carrier=0`): both LEDs OFF.
+    2. Cable plugged without a WAN IP (`carrier=1`, `wan` and `wan6` down): solid amber (`amber:wan` ON, `white:wan` OFF).
+    3. WAN up (`carrier=1`, `wan` or `wan6` up): solid green (`white:wan` ON, `amber:wan` OFF).
+  - Hardware test on the initial `v0.7-3` build confirmed `99-ax23-migrate-wan-led` removed only the default `v0.7-1`/`v0.7-2` `led_wan` entry while keeping `led_lan` intact, `IRQ 64` and `IRQ 65` pinned to `CPU1` (`1`), `73.60 MiB` available RAM right after boot (`66.01 MiB` after 35 min and 460-520 Mbps Fast.com), and English `ax23-confirm-boot` output. The 3-state carrier-off refinement (`carrier=0` -> OFF) is host-tested (`10/10 OK` in `test_ax23_wan_led.py`) and ready for hardware verification.
 - **Boot log `0x8808` check (`[CLOSED / VERIFIED]`):** Checked `/sys/class/net/eth0/statistics/*` after ~5 hours of uptime (`2.98 GB` / `2.52M` packets RX and `2.97 GB` / `2.52M` packets TX): `0` CRC, FIFO, frame, length, missed, over, TX, and collision errors. Confirms `net eth0: non-realtek ethertype 0x8808` (`rtl8_4_read_tag`) is cosmetic IEEE 802.3x PAUSE frame noise on the promiscuous bridge CPU port, not trunk instability.
 - **Q6 `wcss@4b000000` (`48 -> 42 MiB`) audit (`[CLOSED: DO NOT REDUCE]`):**
   - Direct ELF32 header inspection of `q6_fw.mdt` + `m3_fw.mdt` (`reloc=False`), compiled DTB, `qcom_q6v5_mpd.c`, and `ath11k/qmi.c` proved the OpenWrt Q6 firmware (`WLAN.HK.2.7.0.1-01744`) loads up to `0x4c4e1000` (`20.88 MiB`, ~5 MiB larger than OEM), places QCN6122 `qcom,bdf-addr` at `0x4d100000`, uses `0x4d140000..0x4df00000` (`13.75 MiB`) for QCN6122 `pd-2` heap, and places `qcom,m3-dump-addr` at `0x4df00000..0x4e000000` (the top 1 MiB of the 48 MiB region).
   - Shrinking `wcss@4b000000` to 42 MiB (`0x4da00000`) would expose active QCN6122 memory and `m3-dump-addr` to Linux RAM. Keeping `wcss@4b000000` at 48 MiB (`0x3000000`, matching upstream `ipq5018-wn-dax3000gr.dts`) is final; current 55-65 MiB steady-state RAM headroom already leaves ample room for `8 MiB` `nss@40000000` in `v0.8`.
-- **Final `v0.7-3` build SHA-256 (clean build without default password; kernel bit-identical to `v0.7-2`; 9/9 new `test_ax23_wan_led.py` tests `OK`; `tools/prepare-openwrt.sh` `PASS`):**
-  - `openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2-initramfs-uImage.itb`: `54b0ad4d12c107250e531ea332b3dfe404c1768a34bc2277cbb5fbde5f167a5d`
-  - `openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2-initramfs-factory.ubi`: `0d6d0c958495efb9ec8c2d01a5e20487172cf0994484f1507023bb1e0172ac9c`
-  - `openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2-squashfs-factory.ubi`: `2bb9d0efe9aa0bb5c48560b6424db30e3385e8df508f4fab28d3a2aa4b9ff8a2`
-  - `openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2-squashfs-sysupgrade.bin`: `39cf9fec717dca96d28fd6cdfdaa63e3c4d3163f11bdcf5ef33761d4b08e92fb`
+- **Updated `v0.7-3` build SHA-256 (3-state WAN LED, clean build without default password; kernel bit-identical to `v0.7-2`; 10/10 `test_ax23_wan_led.py` tests `OK`; `tools/prepare-openwrt.sh` `PASS`):**
+  - `openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2-initramfs-uImage.itb`: `3c7492160a7d6d1d6de5254422f241d26370dca1651fd16e4869a42f7cc412fb`
+  - `openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2-initramfs-factory.ubi`: `315b6c97d0b4106083b8b18812cad7ce8ad39f413d3d35561359d54d84d65b27`
+  - `openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2-squashfs-factory.ubi`: `d9c0e0a6930de2c580e7d8274078b6e1c28591dd634c38fc17027002cf6abf67`
+  - `openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2-squashfs-sysupgrade.bin`: `0d104da4981b72b4db0e19e2188e652430713d22f37fdb16800afc41a929149e`
   - `openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2.manifest`: `71e7253cffead7465fce68904ef1cd964530e3cbf92ea61db66c072de6b50050`
 
 ## Remaining validation items

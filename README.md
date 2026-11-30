@@ -25,11 +25,12 @@ AX23 v1, which is MediaTek MT7621-based and already officially supported by Open
 >   A/B testing at **470-480 Mbps down / 230-250 Mbps up** on 5 GHz (pre-NSS, vs.
 >   370 Mbps with `packet_steering=1` + `DP_EXT_IRQ`-only and 410 Mbps with
 >   `packet_steering=2` + `DP_EXT_IRQ`-only).
-> - **Event-driven WAN status LED (`v0.7-3`, patch `0023`):** `white:wan` (physically
->   green) and `amber:wan` (physically amber/orange) are controlled as a mutually
->   exclusive pair by `/usr/libexec/ax23-wan-led` via `netifd` iface hotplug and
->   `START=97` boot init (zero polling). Unplugging the WAN cable switches the globe
->   immediately to solid amber; replugging restores solid green.
+> - **Event-driven 3-state WAN status LED (`v0.7-3`, patch `0023`):** `white:wan`
+>   (physically green) and `amber:wan` (physically amber/orange) are controlled by
+>   `/usr/libexec/ax23-wan-led` via `netifd` iface hotplug (`ifup`/`ifdown`/`ifupdate`/`iflink`)
+>   and `START=97` boot init with zero polling: cable unplugged (`carrier=0`) turns both
+>   LEDs off, cable plugged without a WAN IP (`carrier=1`, WAN down) lights solid amber,
+>   and WAN up lights solid green.
 > - **Memory headroom (`v0.7-1` / `v0.7-3`):** Reclaiming `tz_apps`, `bootloader`, and
 >   `sbl` from `reserved-memory` (+7 MiB) and stripping unused USB/RTC/ext4 packages leaves
 >   `MemTotal = 186.77 MiB` and **~55-65 MiB available RAM** at steady state with both
@@ -117,7 +118,7 @@ vendor-supplied kernel module.
 | Default network roles | `[VERIFIED]` on physical hardware. `lan1`-`lan4` grouped in `br-lan`, `wan` on WAN port; `tp_data` mounts automatically in preinit and assigns factory MACs (`br-lan` = `label_mac`, `wan` = `label_mac + 1`) |
 | 2.4 GHz and 5 GHz Wi-Fi | `[VERIFIED]` on physical hardware (`v0.6` / `v0.7` / `v0.7-2`). Both `IPQ5018` (2.4 GHz, `label_mac - 1`) and `QCN6122` (5 GHz, `label_mac - 2`, HE80, `26.00 dBm`) run live APs simultaneously in `fw_mem_mode = 2` using `0:ART`-derived `board-2.bin`. With `ax23-radio` (`DP_EXT_IRQ` + `ce1`/`ce2` on `CPU1`) + Software Flow Offloading + `packet_steering=2`, 5 GHz hits 470-480 Mbps down / 230-250 Mbps up (pre-NSS) |
 | Memory headroom (256 MB RAM) | `[VERIFIED]` on physical hardware (`v0.7-1` / `v0.7-2`). `MemTotal` is 186.77 MiB after reclaiming 7 MiB from unused `reserved-memory` nodes (`tz_apps`, `bootloader`, `sbl`). Steady-state `MemAvailable` sits around 55-65 MiB with both Wi-Fi 6 APs, LuCI, and SSH running; 19.5-hour burn-in (53 samples, `oom_kill=0`, `allocstall_dma=0`) and 3x `wifi reload` checks confirmed no leak |
-| LEDs / buttons | `[VERIFIED]` on physical hardware (`v0.7-3`). All 7 LEDs are `GPIO_ACTIVE_HIGH`; physically the normal front LEDs are green (DTS/sysfs currently uses `white:*` labels) and the offline WAN globe is amber (`amber:wan`). `white:lan` stays solid ON via `01_leds` (patch `0005`), `white:wlan2g` and `white:wlan5g` are bound dynamically via DT OF-aliases (`ax23-radio`, default `led_mode='link'`, optional `'activity'`), and `white:wan` / `amber:wan` switch cleanly on WAN up/down via event-driven hotplug (patch `0023`) |
+| LEDs / buttons | `[VERIFIED]` on physical hardware (`v0.7-3`). All 7 LEDs are `GPIO_ACTIVE_HIGH`; physically the normal front LEDs are green (DTS/sysfs currently uses `white:*` labels) and the WAN globe also has an amber LED (`amber:wan`). `white:lan` stays solid ON via `01_leds` (patch `0005`), `white:wlan2g` and `white:wlan5g` are bound dynamically via DT OF-aliases (`ax23-radio`, default `led_mode='link'`, optional `'activity'`), and `white:wan` / `amber:wan` use 3-state event-driven hotplug (patch `0023`: OFF when unplugged, amber when link is up without WAN IP, green when WAN is up) |
 | MAC address assignment | `[VERIFIED]` on physical hardware. Factory MAC is read from `/tmp/tp_data/default-mac` during preinit (`br-lan` = base, `wan` = base + 1, 2.4 GHz = base - 1, 5 GHz = base - 2) |
 
 The OEM running configuration uses a forced speed of 2500, and a 312.5 MHz

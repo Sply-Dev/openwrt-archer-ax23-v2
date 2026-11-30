@@ -90,7 +90,7 @@ Apply patches 0002 through 0005 to configure networking, factory MAC extraction,
    patch -p1 < /path/to/ax23v2-public/patches/0005-add-tplink-archer-ax23-v2-led-defaults.patch
    patch -p1 < /path/to/ax23v2-public/patches/0023-add-tplink-archer-ax23-v2-wan-led-hotplug.patch
    ```
-   `0005` sets `white:lan` to solid link on `br-lan` via `01_leds`. `0023` manages `white:wan` (physically green) and `amber:wan` (physically amber) as a mutually exclusive pair via `netifd` iface hotplug and boot init. You can also apply the entire patch series automatically with `tools/prepare-openwrt.sh`.
+   `0005` sets `white:lan` to solid link on `br-lan` via `01_leds`. `0023` manages `white:wan` (physically green) and `amber:wan` (physically amber) in 3 states (OFF when unplugged, amber when link is up without WAN IP, green when WAN is up) via `netifd` iface hotplug and boot init. You can also apply the entire patch series automatically with `tools/prepare-openwrt.sh`.
 
 ### Add the device definition
 

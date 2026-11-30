@@ -13,7 +13,7 @@ index 0000000..1111111
 +esac
 +
 +case "$ACTION" in
-+	ifup|ifdown|ifupdate) /usr/libexec/ax23-wan-led ;;
++	ifup|ifdown|ifupdate|iflink) /usr/libexec/ax23-wan-led ;;
 +esac
 diff --git a/target/linux/qualcommax/ipq50xx/base-files/etc/init.d/ax23-wan-led b/target/linux/qualcommax/ipq50xx/base-files/etc/init.d/ax23-wan-led
 new file mode 100755
@@ -75,16 +75,19 @@ new file mode 100755
 index 0000000..1111111
 --- /dev/null
 +++ b/target/linux/qualcommax/ipq50xx/base-files/usr/libexec/ax23-wan-led
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,78 @@
 +#!/bin/sh
 +# SPDX-License-Identifier: GPL-2.0-only
-+# Event-driven WAN LED controller for TP-Link Archer AX23 v2.
-+# Keeps white:wan (online) and amber:wan (offline) mutually exclusive while
-+# respecting any explicit user override for either LED in /etc/config/system.
++# Event-driven 3-state WAN LED controller for TP-Link Archer AX23 v2:
++#   - no physical carrier (cable unplugged): both LEDs OFF
++#   - carrier present, WAN down (no lease/route): amber:wan ON, white:wan OFF
++#   - carrier present, WAN up: white:wan (physically green) ON, amber:wan OFF
++# Respects any explicit user override for either LED in /etc/config/system.
 +
 +AX23_SYSFS_ROOT="${AX23_SYSFS_ROOT:-/sys}"
 +AX23_BOARD_NAME_FILE="${AX23_BOARD_NAME_FILE:-/tmp/sysinfo/board_name}"
 +AX23_FUNCTIONS_SH="${AX23_FUNCTIONS_SH:-/lib/functions.sh}"
++AX23_WAN_DEV="${AX23_WAN_DEV:-wan}"
 +
 +[ "$(cat "$AX23_BOARD_NAME_FILE" 2>/dev/null)" = 'tplink,archer-ax23-v2' ] || exit 0
 +
@@ -105,6 +108,12 @@ index 0000000..1111111
 +fi
 +
 +[ "$system_override" = 0 ] || exit 0
++
++wan_has_carrier() {
++	local c
++	c=$(cat "$AX23_SYSFS_ROOT/class/net/$AX23_WAN_DEV/carrier" 2>/dev/null) || return 1
++	[ "$c" = "1" ]
++}
 +
 +iface_is_up() {
 +	local status
@@ -133,7 +142,10 @@ index 0000000..1111111
 +	[ "$cur" = "$want" ] || printf '%s\n' "$want" > "$led/brightness" 2>/dev/null || true
 +}
 +
-+if iface_is_up wan || iface_is_up wan6; then
++if ! wan_has_carrier; then
++	set_led "white:wan" 0
++	set_led "amber:wan" 0
++elif iface_is_up wan || iface_is_up wan6; then
 +	set_led "amber:wan" 0
 +	set_led "white:wan" 1
 +else

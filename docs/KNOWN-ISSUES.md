@@ -133,7 +133,7 @@ up with the correct factory MAC matching the router's physical label.
 ### LED Behavior (LAN & Dual-Color WAN)
 - **LAN LED (`white:lan`, physically green):** Set to solid `link` on `br-lan` via `01_leds` (`patches/0005`).
 - **Wi-Fi LEDs (`white:wlan2g`, `white:wlan5g`, physically green):** Bound dynamically via DT OF-aliases by `ax23-radio` (`patches/0022`, default solid `link`, optional `activity`).
-- **Dual-Color WAN Globe (`white:wan` green / `amber:wan` amber, GPIO13 / GPIO12):** Managed as a mutually exclusive pair by `/usr/libexec/ax23-wan-led` (`patches/0023`) via `netifd` iface hotplug (`ifup`/`ifdown`/`ifupdate` on `wan`/`wan6`) and `START=97` boot init. Shows solid green when WAN is up and solid amber when WAN is down or unplugged, with zero background polling and full respect for manual `/etc/config/system` LED overrides. Verified on physical hardware in `v0.7-3`.
+- **Dual-Color WAN Globe (`white:wan` green / `amber:wan` amber, GPIO13 / GPIO12):** Managed by `/usr/libexec/ax23-wan-led` (`patches/0023`) via `netifd` iface hotplug (`ifup`/`ifdown`/`ifupdate`/`iflink` on `wan`/`wan6`) and `START=97` boot init with 3 states matching stock TP-Link behavior: OFF when no physical carrier is present (`carrier=0`, cable unplugged), solid amber when physical link is present without an active WAN interface (`carrier=1`, WAN down), and solid green when WAN is up. Zero background polling, with full respect for manual `/etc/config/system` LED overrides.
 
 ## 4. Trunk link speed / SGMII vs HSGMII
 

@@ -60,6 +60,7 @@ class TestAx23WanLed(unittest.TestCase):
         tmp: Path,
         *,
         board_name: str = "tplink,archer-ax23-v2",
+        carrier: str | None = "1",
         wan_up: bool = False,
         wan6_up: bool = False,
         ubus_fail: bool = False,
@@ -70,6 +71,10 @@ class TestAx23WanLed(unittest.TestCase):
         amber_brightness: str = "0",
     ) -> tuple[Path, dict[str, str], Path]:
         sysfs = tmp / "sys"
+        net_dir = sysfs / "class" / "net" / "wan"
+        net_dir.mkdir(parents=True, exist_ok=True)
+        if carrier is not None:
+            (net_dir / "carrier").write_text(carrier + "\n")
         for name, trig, bright in (
             ("white:wan", white_trigger, white_brightness),
             ("amber:wan", amber_trigger, amber_brightness),
@@ -142,6 +147,22 @@ class TestAx23WanLed(unittest.TestCase):
                 p.write_text(src)
                 res = subprocess.run(["sh", "-n", str(p)], capture_output=True, text=True)
                 self.assertEqual(res.returncode, 0, f"{name}: {res.stderr}")
+
+    def test_no_carrier_turns_both_leds_off(self) -> None:
+        for carrier_val in ("0", None):
+            with tempfile.TemporaryDirectory() as td:
+                script, env, sysfs = self._setup_env(
+                    Path(td),
+                    carrier=carrier_val,
+                    wan_up=True,
+                    wan6_up=True,
+                    white_brightness="255",
+                    amber_brightness="255",
+                )
+                res = subprocess.run([str(script)], env=env, capture_output=True, text=True)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertEqual((sysfs / "class/leds/white:wan/brightness").read_text().strip(), "0")
+                self.assertEqual((sysfs / "class/leds/amber:wan/brightness").read_text().strip(), "0")
 
     def test_wan_down_lights_amber_and_clears_white(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -243,9 +264,10 @@ class TestAx23WanLed(unittest.TestCase):
                 ("wan", "ifup", 1),
                 ("wan", "ifdown", 1),
                 ("wan6", "ifupdate", 1),
+                ("wan", "iflink", 1),
                 ("lan", "ifup", 0),
                 ("Homelab", "ifup", 0),
-                ("wan", "iflink", 0),
+                ("wan", "free", 0),
             ):
                 if marker.exists():
                     marker.unlink()
