@@ -142,6 +142,8 @@ restore_irqs() {
 		elif [ "$applied" != "$keep_cpu" ] || [ "$still_eligible" != 1 ]; then
 			if write_affinity "$old" "$proc/irq/$irq/smp_affinity_list"; then
 				rm -f "$record"
+			elif case "$old" in *[-,]*) write_affinity "${old%%[-,]*}" "$proc/irq/$irq/smp_affinity_list";; *) false;; esac; then
+				rm -f "$record"
 			else
 				logger -t ax23-radio "IRQ $irq rollback rejected by kernel"
 				failed=1

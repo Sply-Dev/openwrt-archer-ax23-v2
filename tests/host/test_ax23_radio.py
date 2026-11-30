@@ -316,6 +316,22 @@ phy#7
         self.assertEqual(gic_irq.read_text(), "1\n")
         self.assertEqual(gpio_irq.read_text(), "0-1\n")
 
+    def test_gic_range_rollback_falls_back_to_first_cpu(self):
+        # GIC-400 rejects multi-CPU masks like '0-1' on write, accepting single CPU '0'.
+        ce1 = self.irq(64, intid=449, action="ce1")
+        service = self.script.read_text().replace(
+            'write_affinity() {',
+            'write_affinity() {\n\t\t[ "$1" != "0-1" ] || return 1',
+        )
+        self.script.write_text(service)
+        self.uci("irq_include_ce", "1")
+        self.run_service("start")
+        self.assertEqual(ce1.read_text(), "1\n")
+        self.uci("irq_include_ce", "0")
+        self.run_service("event")
+        self.assertEqual(ce1.read_text(), "0\n")
+        self.assertFalse((self.state / "irq.64").exists())
+
     def test_v071_led_migration_preserves_custom_entries(self):
         mig_src = (FILES / "99-ax23-migrate-wifi-leds").read_text()
         mig_src = mig_src.replace("/tmp/sysinfo/board_name", "$TEST_ROOT/board")
