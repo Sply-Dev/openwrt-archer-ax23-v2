@@ -85,6 +85,12 @@ config_get() { led=$(cat "$TEST_ROOT/override"); }
         self.put(f"proc/irq/{irq}/smp_affinity", f"{mask}\n")
         return self.put(f"proc/irq/{irq}/smp_affinity_list", "0-1\n")
 
+    def interrupts_line(self, irq, intid, chip, action):
+        path = self.root / "proc/interrupts"
+        lines = path.read_text().splitlines() if path.exists() else []
+        lines.append(f" {irq}: 10 0 {chip} {intid} Edge {action}")
+        path.write_text("\n".join(lines) + "\n")
+
     def phy(self, phy, node):
         link = self.root / f"sys/class/ieee80211/{phy}/device/of_node"
         link.parent.mkdir(parents=True)
@@ -299,6 +305,16 @@ phy#7
         self.assertEqual(ce2_5g.read_text(), "0-1\n")
         self.assertFalse((self.state / "irq.64").exists())
         self.assertFalse((self.state / "irq.65").exists())
+
+    def test_empty_chip_name_falls_back_to_proc_interrupts(self):
+        # Linux 6.18 GIC-400 uses irq_print_chip(), leaving /sys/kernel/irq/*/chip_name empty.
+        gic_irq = self.irq(70, intid=455, action="DP_EXT_IRQ", chip="")
+        gpio_irq = self.irq(71, intid=456, action="DP_EXT_IRQ", chip="")
+        self.interrupts_line(70, 455, "GIC-0", "DP_EXT_IRQ")
+        self.interrupts_line(71, 456, "GPIO", "DP_EXT_IRQ")
+        self.run_service("start")
+        self.assertEqual(gic_irq.read_text(), "1\n")
+        self.assertEqual(gpio_irq.read_text(), "0-1\n")
 
     def test_v071_led_migration_preserves_custom_entries(self):
         mig_src = (FILES / "99-ax23-migrate-wifi-leds").read_text()

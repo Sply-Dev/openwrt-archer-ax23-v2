@@ -89,6 +89,7 @@ irq_intid() {
 		*) return 1;;
 	esac
 	chip=$(cat "$path/chip_name" 2>/dev/null) || return 1
+	[ -n "$chip" ] || chip=$(awk -v irq="$1:" '$1 == irq { for (i = 2; i <= NF; i++) if ($i ~ /^(GIC|GICv2|GICv3|GIC-0)$/) { print $i; exit } }' "$proc/interrupts" 2>/dev/null)
 	case "$chip" in GIC|GICv2|GICv3|GIC-0) ;; *) return 1;; esac
 	intid=$(cat "$path/hwirq" 2>/dev/null) || return 1
 	case "$intid" in ''|*[!0-9]*) return 1;; esac
