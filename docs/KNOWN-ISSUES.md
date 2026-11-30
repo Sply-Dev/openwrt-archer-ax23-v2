@@ -131,9 +131,9 @@ testing, `tp_data` mounted automatically during preinit and both `br-lan` and `w
 up with the correct factory MAC matching the router's physical label.
 
 ### LED Behavior (LAN & Dual-Color WAN)
-- **LAN LED (`white:lan`):** Triggered by `br-lan` activity via `01_leds` (`ucidef_set_led_netdev "lan" "LAN" "white:lan" "br-lan"`).
-- **WAN LED (`white:wan`):** Triggered by `wan` link/traffic via `01_leds`.
-- **Amber WAN LED (`led-wan-orange`, GPIO12):** Left unconfigured by default, identical to upstream OpenWrt's `tplink,archer-ax55-v1` configuration. In stock firmware, amber indicates physical carrier present without internet connectivity (DHCP lease / DNS unreachable). The Linux kernel `ledtrig-netdev` driver only triggers on physical link/carrier/traffic; application-level conditional coloring requires userspace hotplug scripts, which can be configured post-install if desired.
+- **LAN LED (`white:lan`, physically green):** Set to solid `link` on `br-lan` via `01_leds` (`patches/0005`).
+- **Wi-Fi LEDs (`white:wlan2g`, `white:wlan5g`, physically green):** Bound dynamically via DT OF-aliases by `ax23-radio` (`patches/0022`, default solid `link`, optional `activity`).
+- **Dual-Color WAN Globe (`white:wan` green / `amber:wan` amber, GPIO13 / GPIO12):** Managed as a mutually exclusive pair by `/usr/libexec/ax23-wan-led` (`patches/0023`) via `netifd` iface hotplug (`ifup`/`ifdown`/`ifupdate` on `wan`/`wan6`) and `START=97` boot init. Shows solid green when WAN is up and solid amber when WAN is down or unplugged, with zero background polling and full respect for manual `/etc/config/system` LED overrides. Verified on physical hardware in `v0.7-3`.
 
 ## 4. Trunk link speed / SGMII vs HSGMII
 
@@ -185,7 +185,7 @@ Optional future work, not a blocker: formal multi-client throughput under load (
 **Status:** `[RESOLVED]` by live OEM device tree inspection, `01_leds` implementation (patch `0005`), and physical hardware validation (v0.4 / v0.4-2).
 
 - **Polarity:** All 7 LED nodes (`power`, `lan`, `wps`, `wlan_2g`, `wlan_5g`, `g_wan`, `o_wan`) were confirmed as `GPIO_ACTIVE_HIGH` from the live OEM device tree (`flags 00 00 00 00`). Testing on physical hardware (v0.4) confirmed that LEDs remain off at boot and only illuminate when active.
-- **Triggers:** Network link/activity triggers for LAN (`white:lan` -> `br-lan`) and WAN (`white:wan` -> `wan`) were wired in `board.d/01_leds` and verified working on real hardware in v0.4-2.
+- **Triggers:** `white:lan` (`br-lan`, solid `link`) is wired in `board.d/01_leds` (`0005`), Wi-Fi LEDs are managed dynamically by `ax23-radio` (`0022`), and `white:wan`/`amber:wan` are switched by `ax23-wan-led` hotplug (`0023`). All verified on physical hardware through `v0.7-3`. Note that physically the normal front panel LEDs are green even though DTS/sysfs labels still use `white:*`.
 - **Port mapping:** Physical LAN ports 1–4 were verified functional under `br-lan` in v0.3.
 
 ## 6. Upstream mainline acceptance

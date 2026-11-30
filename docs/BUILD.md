@@ -85,11 +85,12 @@ Apply patches 0002 through 0005 to configure networking, factory MAC extraction,
    ```
    Reads the 6-byte binary factory MAC from `/tmp/tp_data/default-mac` in `ipq50xx_setup_macs()`, assigning base MAC to `lan` and `base + 1` to `wan`.
 
-4. **LED network activity triggers:**
+4. **LED defaults and event-driven WAN LED:**
    ```sh
    patch -p1 < /path/to/ax23v2-public/patches/0005-add-tplink-archer-ax23-v2-led-defaults.patch
+   patch -p1 < /path/to/ax23v2-public/patches/0023-add-tplink-archer-ax23-v2-wan-led-hotplug.patch
    ```
-   Configures `white:lan` to trigger on `br-lan` and `white:wan` on `wan` via `01_leds`.
+   `0005` sets `white:lan` to solid link on `br-lan` via `01_leds`. `0023` manages `white:wan` (physically green) and `amber:wan` (physically amber) as a mutually exclusive pair via `netifd` iface hotplug and boot init. You can also apply the entire patch series automatically with `tools/prepare-openwrt.sh`.
 
 ### Add the device definition
 
