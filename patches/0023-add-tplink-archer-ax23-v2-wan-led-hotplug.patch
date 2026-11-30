@@ -1,0 +1,144 @@
+diff --git a/target/linux/qualcommax/ipq50xx/base-files/etc/hotplug.d/iface/95-ax23-wan-led b/target/linux/qualcommax/ipq50xx/base-files/etc/hotplug.d/iface/95-ax23-wan-led
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/target/linux/qualcommax/ipq50xx/base-files/etc/hotplug.d/iface/95-ax23-wan-led
+@@ -0,0 +1,11 @@
++#!/bin/sh
++# SPDX-License-Identifier: GPL-2.0-only
++
++case "$INTERFACE" in
++	wan|wan6) ;;
++	*) exit 0 ;;
++esac
++
++case "$ACTION" in
++	ifup|ifdown|ifupdate) /usr/libexec/ax23-wan-led ;;
++esac
+diff --git a/target/linux/qualcommax/ipq50xx/base-files/etc/init.d/ax23-wan-led b/target/linux/qualcommax/ipq50xx/base-files/etc/init.d/ax23-wan-led
+new file mode 100755
+index 0000000..1111111
+--- /dev/null
++++ b/target/linux/qualcommax/ipq50xx/base-files/etc/init.d/ax23-wan-led
+@@ -0,0 +1,12 @@
++#!/bin/sh /etc/rc.common
++# SPDX-License-Identifier: GPL-2.0-only
++
++START=97
++
++start() {
++	/usr/libexec/ax23-wan-led
++}
++
++reload() {
++	/usr/libexec/ax23-wan-led
++}
+diff --git a/target/linux/qualcommax/ipq50xx/base-files/etc/uci-defaults/99-ax23-migrate-wan-led b/target/linux/qualcommax/ipq50xx/base-files/etc/uci-defaults/99-ax23-migrate-wan-led
+new file mode 100755
+index 0000000..1111111
+--- /dev/null
++++ b/target/linux/qualcommax/ipq50xx/base-files/etc/uci-defaults/99-ax23-migrate-wan-led
+@@ -0,0 +1,31 @@
++#!/bin/sh
++# SPDX-License-Identifier: GPL-2.0-only
++# Migrate built-in v0.7-1/v0.7-2 static WAN LED entry (white:wan netdev link)
++# to event-driven white:wan / amber:wan management, while preserving any custom
++# user-modified LED definitions in /etc/config/system.
++
++[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = 'tplink,archer-ax23-v2' ] || exit 0
++
++. /lib/functions.sh
++
++changed=0
++
++migrate_led() {
++	local sec="$1" sysfs trigger dev mode
++	config_get sysfs "$sec" sysfs
++	config_get trigger "$sec" trigger
++	config_get dev "$sec" dev
++	config_get mode "$sec" mode
++
++	if [ "$sysfs" = "white:wan" ] && [ "$trigger" = "netdev" ] && \
++	   [ "$dev" = "wan" ] && [ "$mode" = "link" ]; then
++		uci -q delete "system.$sec"
++		changed=1
++	fi
++}
++
++config_load system
++config_foreach migrate_led led
++
++[ "$changed" = 1 ] && uci -q commit system
++exit 0
+diff --git a/target/linux/qualcommax/ipq50xx/base-files/usr/libexec/ax23-wan-led b/target/linux/qualcommax/ipq50xx/base-files/usr/libexec/ax23-wan-led
+new file mode 100755
+index 0000000..1111111
+--- /dev/null
++++ b/target/linux/qualcommax/ipq50xx/base-files/usr/libexec/ax23-wan-led
+@@ -0,0 +1,66 @@
++#!/bin/sh
++# SPDX-License-Identifier: GPL-2.0-only
++# Event-driven WAN LED controller for TP-Link Archer AX23 v2.
++# Keeps white:wan (online) and amber:wan (offline) mutually exclusive while
++# respecting any explicit user override for either LED in /etc/config/system.
++
++AX23_SYSFS_ROOT="${AX23_SYSFS_ROOT:-/sys}"
++AX23_BOARD_NAME_FILE="${AX23_BOARD_NAME_FILE:-/tmp/sysinfo/board_name}"
++AX23_FUNCTIONS_SH="${AX23_FUNCTIONS_SH:-/lib/functions.sh}"
++
++[ "$(cat "$AX23_BOARD_NAME_FILE" 2>/dev/null)" = 'tplink,archer-ax23-v2' ] || exit 0
++
++system_override=0
++
++check_led_override() {
++	local led
++	config_get led "$1" sysfs
++	case "$led" in
++		white:wan|amber:wan) system_override=1 ;;
++	esac
++}
++
++if [ -r "$AX23_FUNCTIONS_SH" ]; then
++	. "$AX23_FUNCTIONS_SH"
++	config_load system
++	config_foreach check_led_override led
++fi
++
++[ "$system_override" = 0 ] || exit 0
++
++iface_is_up() {
++	local status
++	status=$(ubus call "network.interface.$1" status 2>/dev/null) || return 1
++	[ "$(printf '%s' "$status" | jsonfilter -e '@.up' 2>/dev/null)" = "true" ]
++}
++
++set_led() {
++	local led="$AX23_SYSFS_ROOT/class/leds/$1" want="$2" cur max
++	[ -d "$led" ] || return 0
++	if [ -r "$led/trigger" ] && [ -w "$led/trigger" ]; then
++		case " $(cat "$led/trigger" 2>/dev/null) " in
++			*" [none] "*) ;;
++			*) printf 'none\n' > "$led/trigger" 2>/dev/null || return 0 ;;
++		esac
++	fi
++	[ -w "$led/brightness" ] || return 0
++	if [ "$want" != "0" ]; then
++		max=$(cat "$led/max_brightness" 2>/dev/null)
++		case "$max" in
++			''|*[!0-9]*|0) want=1 ;;
++			*) want="$max" ;;
++		esac
++	fi
++	cur=$(cat "$led/brightness" 2>/dev/null)
++	[ "$cur" = "$want" ] || printf '%s\n' "$want" > "$led/brightness" 2>/dev/null || true
++}
++
++if iface_is_up wan || iface_is_up wan6; then
++	set_led "amber:wan" 0
++	set_led "white:wan" 1
++else
++	set_led "white:wan" 0
++	set_led "amber:wan" 1
++fi
++
++exit 0
