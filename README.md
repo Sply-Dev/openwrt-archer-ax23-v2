@@ -7,28 +7,34 @@ This repository tracks an in-progress OpenWrt port for the **TP-Link Archer AX23
 (hardware version `v2.0`, Qualcomm IPQ5018 / 256MB RAM - not to be confused with the
 AX23 v1, which is MediaTek MT7621-based and already officially supported by OpenWrt).
 
-> **Status (2026-11-29): v0.7-1 validated on physical hardware.** The port runs
+> **Status (2026-11-30): v0.7-2 validated on physical hardware.** The port runs
 > persistently from NAND flash on a retail Archer AX23 v2 with LuCI, SSH, Ethernet
 > (2.5 Gbps HSGMII trunk to the RTL8367S-VB switch), dual-radio Wi-Fi 6 (`IPQ5018`
-> 2.4 GHz + `QCN6122` 5 GHz), solid-link front panel LEDs, and native A/B `sysupgrade`
-> via LuCI.
+> 2.4 GHz + `QCN6122` 5 GHz), dynamic OF-alias solid-link front panel LEDs (`ax23-radio`),
+> unified DT-based QCN6122 IRQ pinning, and native A/B `sysupgrade` via LuCI.
 >
 > Key hardware-verified milestones since v0.5:
 > - **Dual-radio Wi-Fi 6 (`v0.6`):** Both radios initialize cleanly in `fw_mem_mode = 2`
 >   with `0:ART`-derived `board-2.bin` files, matching stock TX power (`26.00 dBm` on
 >   5 GHz HE80, `19.00 dBm` on 2.4 GHz) and factory MAC offsets (`label_mac - 1` / `- 2`).
-> - **Performance & tuning (`v0.7` / `v0.7-1`, patches `0018`-`0021`):** Pinning QCN6122
->   IRQs to `CPU1` (`ax23-smp-affinity`) with Software Flow Offloading and Packet Steering
->   pushed 5 GHz Wi-Fi throughput from 250 Mbps to **480 Mbps down / 230 Mbps up**
->   (pre-NSS, saturating a 500 Mbps ISP line).
-> - **Memory headroom (`v0.7-1`):** Reclaiming `tz_apps`, `bootloader`, and `sbl` from
->   `reserved-memory` (+7 MiB) and stripping unused USB/RTC/ext4 packages leaves
->   **~65 MiB available RAM** out of 186.77 MiB at steady state with both Wi-Fi 6 APs,
->   LuCI, and SSH active. A 14-hour overnight burn-in passed with zero crashes or leaks.
-> - **Persistent NAND & A/B `sysupgrade` (`v0.7` -> `v0.7-1`):** First live A/B
->   `sysupgrade` via LuCI (`mtd12` -> `mtd11`, Keep settings enabled) completed in ~48 s,
->   flipped `tp_boot_idx`, and preserved all configuration while leaving the previous slot
->   intact as fallback. Stock TP-Link HTTP recovery was also verified from OpenWrt.
+> - **Performance & tuning (`v0.7` / `v0.7-2`, patches `0019`-`0022` + `ax23-radio`):**
+>   Unified DT-based QCN6122 IRQ affinity (`DP_EXT_IRQ` + `ce1`/`ce2` pinned to `CPU1`,
+>   with Linux 6.18 GIC-400 `/proc/interrupts` fallback and single-CPU rollback) +
+>   Software Flow Offloading + `packet_steering=2` (all CPUs) validated in controlled
+>   A/B testing at **470-480 Mbps down / 230-250 Mbps up** on 5 GHz (pre-NSS, vs.
+>   370 Mbps with `packet_steering=1` + `DP_EXT_IRQ`-only and 410 Mbps with
+>   `packet_steering=2` + `DP_EXT_IRQ`-only).
+> - **Memory headroom (`v0.7-1` / `v0.7-2`):** Reclaiming `tz_apps`, `bootloader`, and
+>   `sbl` from `reserved-memory` (+7 MiB) and stripping unused USB/RTC/ext4 packages leaves
+>   `MemTotal = 186.77 MiB` and **~55-65 MiB available RAM** at steady state with both
+>   Wi-Fi 6 APs, LuCI, and SSH active. A 19.5-hour burn-in (53 samples at 15-min intervals)
+>   confirmed zero memory leak (`oom_kill=0`, `allocstall_dma=0`, `pgscan_direct=0`,
+>   6-7 contiguous 4 MiB blocks free).
+> - **Persistent NAND & A/B `sysupgrade` (`v0.7` -> `v0.7-1` -> `v0.7-2`):** Native LuCI
+>   A/B `sysupgrade` (with Keep settings enabled) completed in ~48 s across multiple
+>   upgrades. Legacy `v0.7-1` Wi-Fi LED defaults are migrated automatically, custom LED
+>   entries stay untouched, and the previous slot remains intact as fallback. Stock TP-Link
+>   HTTP recovery was also verified from OpenWrt.
 >
 > See [`docs/TESTING.md`](docs/TESTING.md) for the full hardware test log and
 > [`docs/BUILD.md`](docs/BUILD.md) for build instructions.
@@ -102,9 +108,9 @@ vendor-supplied kernel module.
 | Boot & NAND persistence | `[VERIFIED]` on physical hardware. RAM boot via U-Boot/TFTP validated through v0.5. Persistent NAND boot (`squashfs-factory.ubi`), A/B slot switching (`tp_boot_idx`), native LuCI A/B `sysupgrade` (`v0.7` -> `v0.7-1`, patch `0021`), and TP-Link HTTP recovery are all confirmed on physical hardware |
 | Ethernet switch (RTL8367 family D) | `[VERIFIED]` / `[REPORTED]`. Switch detected as RTL8367S-VB (`0x6642`), 2.5 Gbps HSGMII trunk locks at ~2.56 s across cold and soft reboots (patch `0006` + `777-01..10`). LAN-to-WAN routing with DHCP validated at 420-445 Mbps down (CPU-only, pre-NSS) |
 | Default network roles | `[VERIFIED]` on physical hardware. `lan1`-`lan4` grouped in `br-lan`, `wan` on WAN port; `tp_data` mounts automatically in preinit and assigns factory MACs (`br-lan` = `label_mac`, `wan` = `label_mac + 1`) |
-| 2.4 GHz and 5 GHz Wi-Fi | `[VERIFIED]` on physical hardware (`v0.6` / `v0.7` / `v0.7-1`). Both `IPQ5018` (2.4 GHz, `label_mac - 1`) and `QCN6122` (5 GHz, `label_mac - 2`, HE80, `26.00 dBm`) run live APs simultaneously in `fw_mem_mode = 2` using `0:ART`-derived `board-2.bin`. With `ax23-smp-affinity` + Software Flow Offloading + Packet Steering, 5 GHz hits 480 Mbps down / 230 Mbps up (pre-NSS) |
-| Memory headroom (256 MB RAM) | `[VERIFIED]` on physical hardware (`v0.7-1`). `MemTotal` is 186.77 MiB after reclaiming 7 MiB from unused `reserved-memory` nodes (`tz_apps`, `bootloader`, `sbl`). Steady-state `MemAvailable` sits around 63-65 MiB with both Wi-Fi 6 APs, LuCI, and SSH running; 14-hour burn-in and 3x `wifi reload` checks showed no leak |
-| LEDs / buttons | `[VERIFIED]` on physical hardware (`v0.7`). All 7 LEDs are `GPIO_ACTIVE_HIGH`. Front panel `white:power`, `white:lan`, `white:wan`, `white:wlan2g`, and `white:wlan5g` stay solid ON on link (`mode='link'` in patch `0005`). Amber WAN LED logic (OEM `ledctrl`) is not implemented |
+| 2.4 GHz and 5 GHz Wi-Fi | `[VERIFIED]` on physical hardware (`v0.6` / `v0.7` / `v0.7-2`). Both `IPQ5018` (2.4 GHz, `label_mac - 1`) and `QCN6122` (5 GHz, `label_mac - 2`, HE80, `26.00 dBm`) run live APs simultaneously in `fw_mem_mode = 2` using `0:ART`-derived `board-2.bin`. With `ax23-radio` (`DP_EXT_IRQ` + `ce1`/`ce2` on `CPU1`) + Software Flow Offloading + `packet_steering=2`, 5 GHz hits 470-480 Mbps down / 230-250 Mbps up (pre-NSS) |
+| Memory headroom (256 MB RAM) | `[VERIFIED]` on physical hardware (`v0.7-1` / `v0.7-2`). `MemTotal` is 186.77 MiB after reclaiming 7 MiB from unused `reserved-memory` nodes (`tz_apps`, `bootloader`, `sbl`). Steady-state `MemAvailable` sits around 55-65 MiB with both Wi-Fi 6 APs, LuCI, and SSH running; 19.5-hour burn-in (53 samples, `oom_kill=0`, `allocstall_dma=0`) and 3x `wifi reload` checks confirmed no leak |
+| LEDs / buttons | `[VERIFIED]` on physical hardware (`v0.7-2`). All 7 LEDs are `GPIO_ACTIVE_HIGH`. Front panel `white:power`, `white:lan`, and `white:wan` stay solid ON on link (`01_leds`, patch `0005`), while `white:wlan2g` and `white:wlan5g` are bound dynamically via DT OF-aliases (`ax23-radio`, default `led_mode='link'`, optional `'activity'`). Amber WAN LED logic is planned for `v0.7-3` |
 | MAC address assignment | `[VERIFIED]` on physical hardware. Factory MAC is read from `/tmp/tp_data/default-mac` during preinit (`br-lan` = base, `wan` = base + 1, 2.4 GHz = base - 1, 5 GHz = base - 2) |
 
 The OEM running configuration uses a forced speed of 2500, and a 312.5 MHz
@@ -127,6 +133,6 @@ unless otherwise noted in the file, and unless otherwise noted in `docs/CREDITS.
 carried-in third-party patches). Documentation in `docs/` is original work by the
 repository author, except where it describes or credits someone else's work.
 
-## v0.7 review branch
+## Additional v0.7 / v0.8 references
 
-See [build, controls and rollback](docs/V07.md), [source comparison](reports/AX23-V06-WORKING-VS-STANDALONE.md), [hardware test plan](reports/AX23-V07-HARDWARE-TEST-PLAN.md) and [NSS feasibility](reports/AX23-V08-NSS-FEASIBILITY.md).
+See [v0.7 build, controls and rollback](docs/V07.md), [source comparison](reports/AX23-V06-WORKING-VS-STANDALONE.md), [hardware test plan](reports/AX23-V07-HARDWARE-TEST-PLAN.md) and [v0.8 NSS feasibility](reports/AX23-V08-NSS-FEASIBILITY.md).
