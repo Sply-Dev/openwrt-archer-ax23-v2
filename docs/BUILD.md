@@ -90,7 +90,7 @@ Apply patches 0002 through 0004 (plus 0023 and 0025 after adding the device snip
    patch -p1 < /path/to/ax23v2-public/patches/0023-add-tplink-archer-ax23-v2-wan-led-hotplug.patch
    patch -p1 < /path/to/ax23v2-public/patches/0025-qualcommax-ipq50xx-ax23-v2-lan-led-network-trigger.patch
    ```
-   `0023` manages `white:wan` (physically green) and `amber:wan` (physically amber) in 3 states (OFF when unplugged, amber when link is up without WAN IP, green when WAN is up) via `netifd` iface hotplug and boot init. `0025` adds `kmod-ledtrig-network` to `DEVICE_PACKAGES` (paired with `linux,default-trigger = "network"`, `family = "lan"`, `mode = "link"` in the DTS so `white:lan` tracks physical `lan1`-`lan4` carrier directly) and migrates legacy `br-lan` UCI entries on `sysupgrade`. You can also apply the entire patch series automatically with `tools/prepare-openwrt.sh`.
+   `0023` manages `white:wan` (physically green) and `amber:wan` (physically amber) in 3 states (OFF when unplugged, amber when link is up without WAN IP, green when WAN is up) via `netifd` iface hotplug and boot init. `0025` adds `kmod-ledtrig-network` to `DEVICE_PACKAGES` (paired with `linux,default-trigger = "network"` and `mode = "link"` in the DTS so `white:lan` tracks physical `lan1`-`lan4` carrier directly) and migrates legacy `br-lan` UCI entries on `sysupgrade`. You can also apply the entire patch series automatically with `tools/prepare-openwrt.sh`.
 
 ### Add the device definition
 

@@ -140,7 +140,6 @@
 			color = <LED_COLOR_ID_WHITE>;
 			gpios = <&tlmm 32 GPIO_ACTIVE_HIGH>;
 			linux,default-trigger = "network";
-			family = "lan";
 			mode = "link";
 		};
 

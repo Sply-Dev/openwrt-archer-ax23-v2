@@ -34,10 +34,9 @@ AX23 v1, which is MediaTek MT7621-based and already officially supported by Open
 >   fiber line (Veraxis, pre-NSS). Patch `0024` (`0958a` by Stanislaw Pal / `kuncy7`)
 >   keeps IEEE 802.3x PAUSE frames (`0x8808`) out of the DSA RX path.
 > - **Front panel LEDs (`v0.7-3` / `v0.7-4`, patches `0023` + `0025` + `ax23-radio`):**
->   `white:lan` uses the kernel `kmod-ledtrig-network` trigger (`family="lan"`,
->   `mode="link"`, patch `0025`) to track physical `lan1`-`lan4` carrier directly
->   without lighting up when only Wi-Fi is active on `br-lan`. `white:wan` (physically
->   green) and `amber:wan` (physically amber/orange) are driven by `/usr/libexec/ax23-wan-led`
+>   `white:lan` uses the kernel `kmod-ledtrig-network` trigger (`mode="link"`,
+>   patch `0025`) to track physical `lan1`-`lan4` carrier directly without lighting
+>   up when only Wi-Fi is active on `br-lan`. `white:wan` (physically green) and `amber:wan` (physically amber/orange) are driven by `/usr/libexec/ax23-wan-led`
 >   via `netifd` iface hotplug (`patch 0023`, zero polling: OFF when unplugged, amber
 >   when link is up without WAN IP, green when WAN is up).
 > - **Memory headroom (`v0.7-1` / `v0.7-4`):** Reclaiming `tz_apps`, `bootloader`, and

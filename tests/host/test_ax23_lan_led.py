@@ -40,7 +40,7 @@ class LanLedNetworkTriggerTests(unittest.TestCase):
         body = m.group(1)
         self.assertIn("function = LED_FUNCTION_LAN;", body)
         self.assertIn('linux,default-trigger = "network";', body)
-        self.assertIn('family = "lan";', body)
+        self.assertNotIn('family = "lan";', body)
         self.assertIn('mode = "link";', body)
 
     def test_device_packages_includes_kmod_ledtrig_network(self):
