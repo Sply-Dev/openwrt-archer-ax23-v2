@@ -10,10 +10,10 @@ python3 -m unittest discover -s tests/host -p 'test_*.py'
 ```
 
 The first three programs compile extracted driver functions into host-side C models:
-- `check_ath11k_ring_alloc.py` verifies exact DMA ring sizing and runtime alignment checks (`ath11k/965`, wrapper `0013`).
+- `check_ath11k_ring_alloc.py` verifies exact DMA ring sizing and runtime alignment checks (`ath11k/965`, wrapper `0013`, with `DP_TX_COMP_RING_SIZE_LOWMEM = 4096` -> `1248 KiB/radio`, `max_order = 6`).
 - `check_ath11k_cleanup.py` verifies descriptor-bank ownership unwinding and partial `ath11k_dp_alloc()` failure cleanup (`ath11k/963` and `ath11k/964`, wrappers `0010` and `0011`).
-- `check_mpd_recovery.py` verifies nine Q6 multi-PD root/user-PD recovery and reference-counting scenarios (`S1`–`S9`, including repeated user-PD recovery attempts while the root PD is in `RPROC_CRASHED`, `qualcommax/0821`, wrapper `0012`).
+- `check_mpd_recovery.py` verifies ten Q6 multi-PD root/user-PD recovery and reference-counting scenarios (`S1`-`S10`, including repeated user-PD recovery attempts while the root PD is in `RPROC_CRASHED`, `qualcommax/0821`, wrapper `0012`).
 
 The MPD model is not the Linux workqueue, full remoteproc core, SCM, hardware, or a proof of deadlock freedom. The DMA model approximates `dma-direct` page-order allocation and does not exercise a real DMA API/IOMMU. Physical hardware testing is still required to validate QMI/BDF acceptance, dual-radio initialization, sustained throughput, and Q6 crash recovery on the router.
 
-The v0.7 BusyBox fixtures (`test_ax23_radio.py` and `test_ax23_wan_led.py`) are part of unittest discovery. The Q6 checker retains S1-S9 and adds S10 for successful shared-root shutdown in Linux 6.18.55. See [v0.7 verification](../../docs/V07.md).
+The v0.7 fixtures (`test_ax23_radio.py`, `test_ax23_wan_led.py`, and `test_ax23_lan_led.py`) are part of unittest discovery. The Q6 checker retains S1-S9 and adds S10 for successful shared-root shutdown in Linux 6.18.55. See [v0.7 verification](../../docs/V07.md).

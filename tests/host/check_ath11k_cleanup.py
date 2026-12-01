@@ -25,7 +25,7 @@ typedef unsigned int u32;
 enum { DP_LINK_DESC_BANKS_MAX=8, DP_LINK_DESC_ALLOC_SIZE_THRESH=2097152,
        HAL_LINK_DESC_ALIGN=128, GFP_KERNEL=0, HAL_WBM_IDLE_LINK=1,
        HAL_DSCP_TID_MAP_TBL_NUM_ENTRIES_MAX=8,
-       DP_TX_COMP_RING_SIZE_LOWMEM=2048, DP_TX_COMP_RING_SIZE=32768 };
+       DP_TX_COMP_RING_SIZE_LOWMEM=4096, DP_TX_COMP_RING_SIZE=32768 };
 struct dp_link_desc_bank {
     void *vaddr, *vaddr_unaligned;
     uintptr_t paddr, paddr_unaligned;

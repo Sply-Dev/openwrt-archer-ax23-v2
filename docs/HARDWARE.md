@@ -28,8 +28,14 @@ special_id:55530000
 ```
 
 `special_id:55530000` corresponds to a US-market unit. Other `special_id` values seen
-in the firmware's support list include EU (`4555`), CA (`4341`), and TW (`5457`), the
-hardware is presumed identical across these regions, but this has not been confirmed.
+in the firmware's support list include EU (`4555`), CA (`4341`), and TW (`5457`).
+Public FCC filing `2BH7FAX53` (original grant `2025-01-06`, C2PC `2025-05-26` /
+`2025-06-03`) lists both `Users Manual_Archer AX1800_ Archer AX23 _Archer AX20` and
+`Users Manual_Archer AX53_ Archer AX21` under the same radio authorization, with
+Class II permissive changes limited to model/product name, RJ45 transformer, and
+higher-gain antennas. Across retail units tested in this project, TP-Link ships
+either `RTL8367S` (`0x6367`, family C) or `RTL8367S-VB` (`0x6642`, family D), both
+supported by the carried `777-01..10` switch patch series.
 
 ## SoC and memory
 

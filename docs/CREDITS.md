@@ -11,7 +11,7 @@ authors, so that credit lands where it belongs.
 - `patches/0002-add-tplink-archer-ax23-v2-network-defaults.patch` - AX23 v2 LAN/WAN interface roles
 - `patches/0003-add-tplink-archer-ax23-v2-label-mac.patch` - factory MAC address retrieval from tp_data
 - `patches/0004-add-tplink-archer-ax23-v2-tp-data-mount.patch` - preinit mount for tp_data UBIFS volume
-- `patches/0005-add-tplink-archer-ax23-v2-led-defaults.patch` - LAN/WAN netdev trigger defaults
+- `patches/0019`-`0023`, `patches/0025` - VM/network defaults, unused package stripping, A/B `sysupgrade`, `ax23-radio` integration, event-driven 3-state WAN LED, and `kmod-ledtrig-network` LAN LED wiring + `sysupgrade` migration
 - Second-layer `rproc_shutdown()` / `RPROC_CRASHED` refcount fix folded into `patches/0012-q6-mpd-root-user-pd-recovery.patch` and scenario `S9` in `tests/host/check_mpd_recovery.py` (see [`CONTRIBUTION-INVENTORY.md`](CONTRIBUTION-INVENTORY.md))
 - All of `docs/` - written for this repository, except where it describes or
   quotes someone else's work (credited inline and here)
@@ -19,25 +19,38 @@ authors, so that credit lands where it belongs.
 ## Community testing and hardware validation
 
 - **Veraxis** (OpenWrt forum) - Extensive physical hardware validation on an
-  Archer AX21 v5 (US variant identifying as AX23 v2 hardware) using UART and
-  TFTP RAM boots. Confirmed initial boots (v0.2), `br-lan` switch membership and
-  LAN-to-LAN forwarding (v0.3), LED polarity and LAN/WAN `netdev` link/activity
-  triggers (v0.4/v0.4-2), direct WAN external connectivity (v0.4-2/v0.4-3), and
-  automated preinit factory MAC address reading from `tp_data/default-mac` (v0.4-3).
-  Active testing and feedback documented in OpenWrt forum thread `t/254876`.
-  For v0.5 (2026-11-20) confirmed on physical hardware that the UNIPHY PCS
-  preconfiguration locks the EXT0/SDS0 trunk at 2.56 s, with 3/3 cold boots and 2/2
-  soft reboots clean, and that LAN-to-WAN routing with DHCP works.
+  Archer AX21 v5 (FCC ID `2BH7FAX53`, same PCB/radio platform as AX23 v2, with
+  `RTL8367S-VB` family D switch) using UART and TFTP RAM boots. Confirmed initial
+  boots (v0.2), `br-lan` switch membership and LAN-to-LAN forwarding (v0.3), LED
+  polarity and LAN/WAN `netdev` triggers (v0.4/v0.4-2), direct WAN connectivity
+  (v0.4-2/v0.4-3), automated preinit factory MAC reading from `tp_data/default-mac`
+  (v0.4-3), UNIPHY PCS cold-boot 2.5G trunk lock (v0.5), dual-radio Wi-Fi bring-up
+  (v0.6), and 1 Gbps symmetrical fiber throughput (v0.7-3: 600-650 Mbps Ethernet,
+  500/600 Mbps 5 GHz, 160-180 Mbps 2.4 GHz). Also reported the `-28` download burst
+  drops, the `br-lan` Ethernet LED behavior, and the FCC ID `2BH7FAX53` match that
+  drove the `v0.7-4` fixes. Active testing documented in OpenWrt forum thread `t/254876`.
 
 ## Technical contributors
 
 - **Giannis (John, GitHub: `john35413`, `fitsiosjohn@gmail.com`)** - independent
-  engineering work in `john35413/openwrt-archer-ax23-v2-build`, and PR #2 (ath11k
-  low-memory support and Q6 multi-PD recovery). Patches `0007` through `0017` and the
-  host-model verification scripts in `tests/host/` are carried in from that work (with
-  the `wcss_pd_put_rpd()` refcount fix folded into `0012`) and are **not this project's
-  own work**; authorship stays with their original author and the headers in the patch
-  files and [`CONTRIBUTION-INVENTORY.md`](CONTRIBUTION-INVENTORY.md) record it.
+  engineering work in `john35413/openwrt-archer-ax23-v2-build`, PR #2 (ath11k
+  low-memory support and Q6 multi-PD recovery), and PR #4 (`ax23-radio`, DT-based
+  IRQ affinity, OF-alias Wi-Fi LED binding, `tools/prepare-openwrt.sh`, and host tests).
+  Patches `0007` through `0017`, `package/ax23-radio/`, and the host-model verification
+  scripts in `tests/host/` are carried in from that work (with the `wcss_pd_put_rpd()`
+  refcount fix folded into `0012` and `DP_TX_COMP_RING_SIZE_LOWMEM` raised to `4096`
+  in `0008`) and are **not this project's own work**; authorship stays with their
+  original author and the headers in the patch files and [`CONTRIBUTION-INVENTORY.md`](CONTRIBUTION-INVENTORY.md)
+  record it.
+- **Stanislaw Pal (`kuncy7`, `kuncy7@gmail.com`)** - author of
+  `0958a-net-stmmac-dwmac1000-keep-PAUSE-frames-out-of-the-receive-path.patch`
+  (carried in as `patches/0024-qualcommax-stmmac-keep-pause-frames-out-of-rx-path.patch`
+  from `kuncy7/openwrt-nss-edma` commit `13b4ecfd`), keeping IEEE 802.3x PAUSE frames
+  (`0x8808`) out of the DSA receive path.
+- **Mieczyslaw Nalewaj (`mietekn`, `namiltd@yahoo.com`)** - author of the ten
+  `rtl8365mb` patches (`777-01` through `777-10`) and OpenWrt's `kmod-ledtrig-network`
+  module, and suggested using `ledtrig-network` (`lan(link)`) for the AX23 v2 Ethernet
+  LED in `v0.7-4`.
 
 ## Financial support
 

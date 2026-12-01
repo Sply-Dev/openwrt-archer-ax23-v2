@@ -209,9 +209,9 @@ class MemoryAccounting(unittest.TestCase):
     def test_lowmem_saving_both_radios(self):
         d = self.per_radio(DEFAULT_TX_COMP)
         l = self.per_radio(lowmem_value())
-        self.assertEqual((l[0], l[2]), (5, 4))
+        self.assertEqual((l[0], l[2]), (6, 5))
         saved = 2 * ((d[1] + d[3]) - (l[1] + l[3]))    # IPQ5018 + QCN6122, one TX ring each
-        self.assertEqual(saved, 2 * (3 << 20) - 2 * (192 << 10))
+        self.assertEqual(saved, 2 * (3 << 20) - 2 * (384 << 10))
         print("\n  TX completion: default %d KiB/radio (orders %d+%d), FW mode 2 %d KiB/radio "
               "(orders %d+%d); saved %.2f MiB for two radios"
               % ((d[1] + d[3]) >> 10, d[0], d[2], (l[1] + l[3]) >> 10, l[0], l[2], saved / 2**20))

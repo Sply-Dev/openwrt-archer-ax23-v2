@@ -1,0 +1,49 @@
+diff --git a/target/linux/qualcommax/image/ipq50xx.mk b/target/linux/qualcommax/image/ipq50xx.mk
+--- a/target/linux/qualcommax/image/ipq50xx.mk
++++ b/target/linux/qualcommax/image/ipq50xx.mk
+@@ -296,6 +296,7 @@ define Device/tplink_archer-ax23-v2
+ 	DEVICE_PACKAGES := ath11k-firmware-ipq5018-qcn6122 \
+ 		ipq-wifi-tplink_archer-ax23-v2 \
+ 		ax23-radio \
++		kmod-ledtrig-network \
+ 		kmod-dsa-rtl8365mb \
+ 		-kmod-usb3 -kmod-usb-dwc3 -kmod-usb-dwc3-qcom \
+ 		-kmod-rtc-pcf8563 -e2fsprogs -kmod-fs-ext4 -losetup
+diff --git a/target/linux/qualcommax/ipq50xx/base-files/etc/uci-defaults/99-ax23-migrate-lan-led b/target/linux/qualcommax/ipq50xx/base-files/etc/uci-defaults/99-ax23-migrate-lan-led
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/target/linux/qualcommax/ipq50xx/base-files/etc/uci-defaults/99-ax23-migrate-lan-led
+@@ -0,0 +1,32 @@
++#!/bin/sh
++# SPDX-License-Identifier: GPL-2.0-only
++# Migrate built-in v0.7-1..v0.7-3 static LAN LED entry (white:lan netdev
++# br-lan link) so the kernel ledtrig-network trigger (lan1-lan4 link)
++# takes effect cleanly, while preserving any custom user-modified LED
++# definitions in /etc/config/system.
++
++[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = 'tplink,archer-ax23-v2' ] || exit 0
++
++. /lib/functions.sh
++
++changed=0
++
++migrate_led() {
++	local sec="$1" sysfs trigger dev mode
++	config_get sysfs "$sec" sysfs
++	config_get trigger "$sec" trigger
++	config_get dev "$sec" dev
++	config_get mode "$sec" mode
++
++	if [ "$sysfs" = "white:lan" ] && [ "$trigger" = "netdev" ] && \
++	   [ "$dev" = "br-lan" ] && [ "$mode" = "link" ]; then
++		uci -q delete "system.$sec"
++		changed=1
++	fi
++}
++
++config_load system
++config_foreach migrate_led led
++
++[ "$changed" = 1 ] && uci -q commit system
++exit 0

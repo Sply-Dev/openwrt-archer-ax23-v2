@@ -6,13 +6,13 @@ Subject: [PATCH 12/14] mac80211: ath11k: smaller TX completion ring in FW
 
 Boards declaring qcom,ath11k-fw-memory-mode = <2> (256 MiB) otherwise
 need an order-9 DMA block and an order-8 kmalloc per radio for the TX
-completion ring when the firmware becomes ready. Use 2048 entries there
+completion ring when the firmware becomes ready. Use 4096 entries there
 and make the wrap macro, status FIFO and msdu_id IDR range follow the
 runtime size; bound the IDR so one handler pass always drains every
 completion. See the patch description.
 ---
- ...-completion-ring-in-FW-memory-mode-2.patch | 175 ++++++++++++++++++
- 1 file changed, 175 insertions(+)
+ ...-completion-ring-in-FW-memory-mode-2.patch | 173 ++++++++++++++++++
+ 1 file changed, 173 insertions(+)
  create mode 100644 package/kernel/mac80211/patches/ath11k/961-wifi-ath11k-smaller-TX-completion-ring-in-FW-memory-mode-2.patch
 
 diff --git a/package/kernel/mac80211/patches/ath11k/961-wifi-ath11k-smaller-TX-completion-ring-in-FW-memory-mode-2.patch b/package/kernel/mac80211/patches/ath11k/961-wifi-ath11k-smaller-TX-completion-ring-in-FW-memory-mode-2.patch
@@ -20,7 +20,7 @@ new file mode 100644
 index 0000000000..82868ec820
 --- /dev/null
 +++ b/package/kernel/mac80211/patches/ath11k/961-wifi-ath11k-smaller-TX-completion-ring-in-FW-memory-mode-2.patch
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,173 @@
 +From: AX23_V2_OPENWRT project
 +Subject: [PATCH] wifi: ath11k: smaller TX completion ring in FW memory mode 2
 +
@@ -34,7 +34,7 @@ index 0000000000..82868ec820
 +blocks free.
 +
 +On boards that declare "qcom,ath11k-fw-memory-mode = <2>" (the 256 MiB
-+FW profile) use 2048 entries instead. All logic derived from the ring
++FW profile) use 4096 entries instead. All logic derived from the ring
 +size follows the runtime value, kept in struct ath11k_dp:
 +
 +  - the WBM2SW release ring size passed to ath11k_dp_srng_setup()
@@ -48,18 +48,16 @@ index 0000000000..82868ec820
 +starting at size - 1), so with size - 1 frames in flight one completion
 +would wait for a later interrupt behind a "status_fifo is full"
 +warning. That is unreachable with 32768 entries but reachable with
-+2048 under load.
++smaller rings under load.
 +
-+2048 is the low-memory value of the ath-next proposal "wifi: ath11k:
-+use smaller DP rings on low-memory systems" (tested there on an
-+IPQ5018 + QCN6122 board with WLAN.HK.2.7.0.1-01744) and of OpenWrt
-+PR #21495; it is 4x the 512-entry TCL data ring. That proposal selects
-+the profile from total RAM and also changes the RX rings; here the RX
-+rings stay with 960 and the selection uses the same FW-memory-mode
-+criterion as 960, so the two patches do not overlap. Drop this patch
-+if an equivalent change lands in the ath11k backport.
++IPQ5018 and QCN6122 have num_tx_rings = 1, while Q6 WMI advertises
++TARGET_NUM_MSDU_DESC = 2500 and mac80211 uses ATH11K_QUEUE_LEN = 4096.
++With 2048 entries (2046 in-flight cap), 500+ Mbps download bursts hit
++-ENOSPC (-28) in idr_alloc(). 4096 is the smallest power of two above
++2500 and matches ATH11K_QUEUE_LEN; with exact DMA sizing (965), each
++radio uses 128 KiB DMA (order 5) + 128 KiB kmalloc (order 5).
 +
-+Memory per radio: 2 MiB DMA + 1 MiB kmalloc -> 128 KiB + 64 KiB.
++Memory per radio (without 965): 2 MiB DMA + 1 MiB kmalloc -> 256 KiB + 128 KiB.
 +---
 +diff --git a/drivers/net/wireless/ath/ath11k/dp.c b/drivers/net/wireless/ath/ath11k/dp.c
 +index f389b97..db811d2 100644
@@ -125,9 +123,9 @@ index 0000000000..82868ec820
 ++ * FW memory mode 2, the 256 MiB profile. The default ring needs one
 ++ * physically contiguous 2 MiB DMA block plus a 1 MiB kmalloc per radio,
 ++ * which a fragmented 256 MiB system may not provide when the firmware
-++ * becomes ready. 2048 entries still exceed the 512-entry TCL data ring.
+++ * becomes ready. 4096 entries clear TARGET_NUM_MSDU_DESC (2500) on single-ring radios.
 ++ */
-++#define DP_TX_COMP_RING_SIZE_LOWMEM	2048
+++#define DP_TX_COMP_RING_SIZE_LOWMEM	4096
 + #define DP_TCL_CMD_RING_SIZE		32
 + #define DP_TCL_STATUS_RING_SIZE		32
 + #define DP_REO_DST_RING_MAX		4

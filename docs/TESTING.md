@@ -1,12 +1,13 @@
 # Testing status
 
-> **Hardware validation status (through v0.7-3, 2026-11-30):** The port runs persistently
-> from NAND flash on a physical retail TP-Link Archer AX23 v2 (in addition to earlier
-> U-Boot/TFTP RAM-boot validation on an Archer AX21 v5 through v0.5). Ethernet (2.5G
-> HSGMII trunk), LAN/WAN routing, factory MAC assignment, dual-radio Wi-Fi 6 (`IPQ5018`
-> + `QCN6122`), dynamic OF-alias solid-link LEDs (`ax23-radio`), DT-based QCN6122 IRQ
-> pinning + rollback, 19.5-hour burn-in stability, native A/B `sysupgrade` via LuCI, and
-> stock TP-Link HTTP recovery are all validated on physical hardware.
+> **Hardware validation status (through v0.7-4, 2026-12-01):** The port runs persistently
+> from NAND flash on a physical retail TP-Link Archer AX23 v2 (and was also tested via
+> U-Boot/TFTP RAM-boot on an Archer AX21 v5 under the same FCC ID `2BH7FAX53`). Ethernet
+> (2.5G HSGMII trunk), LAN/WAN routing, factory MAC assignment, dual-radio Wi-Fi 6
+> (`IPQ5018` + `QCN6122`, 4096-entry TX completion ring), kernel `kmod-ledtrig-network`
+> LAN LED, 3-state WAN LED, dynamic OF-alias Wi-Fi LEDs (`ax23-radio`), DT-based QCN6122
+> IRQ pinning + rollback, 19.5-hour burn-in stability, native A/B `sysupgrade` via LuCI,
+> and stock TP-Link HTTP recovery are all validated on physical hardware.
 
 The [`archer-ax23-v2-port-status.md`](archer-ax23-v2-port-status.md) file contains
 historical review snapshots; this document tracks the active hardware validation log.
@@ -170,6 +171,30 @@ Source: project owner, physical retail TP-Link Archer AX23 v2 (2026-11-30), upgr
   - `openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2-squashfs-factory.ubi`: `d9c0e0a6930de2c580e7d8274078b6e1c28591dd634c38fc17027002cf6abf67`
   - `openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2-squashfs-sysupgrade.bin`: `0d104da4981b72b4db0e19e2188e652430713d22f37fdb16800afc41a929149e`
   - `openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2.manifest`: `71e7253cffead7465fce68904ef1cd964530e3cbf92ea61db66c072de6b50050`
+
+### v0.7-4 (2026-12-01): `ath11k` TX ring 4096 (`-28` fix), `stmmac` PAUSE filter (`0958a`), and `kmod-ledtrig-network` LAN LED
+
+Sources: Veraxis (physical Archer AX21 v5, 1 Gbps symmetrical fiber, `v0.7-3` report) and project owner (physical retail Archer AX23 v2, upgraded via native LuCI A/B `sysupgrade` with Keep settings enabled).
+
+- **Multi-unit & FCC ID `2BH7FAX53` confirmation (`[VERIFIED]` / `[REPORTED]`):**
+  - Veraxis tested `v0.7-3` on his Archer AX21 v5 (`RTL8367S-VB`, family D `0x6642`, vs. owner's AX23 v2 with `RTL8367S`, family C `0x6367`) on 1 Gbps symmetrical fiber: **600-650 Mbps symmetrical** over Ethernet, **500 Mbps down / 600 Mbps up** over 5 GHz, and **160-180 Mbps symmetrical** over 2.4 GHz (CPU-only, pre-NSS).
+  - FCC filing `2BH7FAX53` (original grant `2025-01-06`, C2PC `2025-05-26` / `2025-06-03`) lists both `Users Manual_Archer AX1800_ Archer AX23 _Archer AX20` and `Users Manual_Archer AX53_ Archer AX21` under the same radio grant, with C2PC changes limited to model/product name, RJ45 transformer, and higher-gain antennas.
+- **Fix for `failed to transmit frame -28` (`-ENOSPC`) under high-rate downloads (`patches/0008`):**
+  - On `v0.7-3`, four 20 s `iperf3 -c 192.168.1.1 -R -t 20 -P 4` runs over 5 GHz reproduced `10` `-28` errors in a 45 ms burst. Both `IPQ5018` and `QCN6122` have `num_tx_rings = 1`, so `DP_TX_COMP_RING_SIZE_LOWMEM = 2048` capped in-flight MSDUs at `2046`, below Q6 `TARGET_NUM_MSDU_DESC = 2500` and `ATH11K_QUEUE_LEN = 4096`.
+  - Raised `DP_TX_COMP_RING_SIZE_LOWMEM` to `4096` (+64 KiB DMA order-5 + 64 KiB `kmalloc` order-5 = +128 KiB/radio, `1248 KiB` DMA/radio, `max_order` unchanged at `6`).
+  - Hardware retest on `v0.7-4`: three 20 s `iperf3 -c 192.168.1.1 -R -t 20 -P 4` runs over 5 GHz averaged **459 / 498 / 497 Mbps** (peaks **506 / 558 / 536 Mbps**, only `0 / 2 / 4` TCP retransmits) + **460 Mbps** on Fast.com -> **`0` occurrences of `failed to transmit frame -28`**.
+- **Fix for `net eth0: non-realtek ethertype 0x8808` log noise (`patches/0024`):**
+  - Added `0958a-net-stmmac-dwmac1000-keep-PAUSE-frames-out-of-the-receive-path.patch` by Stanislaw Pal (`kuncy7`), setting `GMAC_FRAME_FILTER_PCF_NOPAUSE` (`PCF=0b01`) in promiscuous mode so IEEE 802.3x PAUSE frames stay in MAC flow control. Hardware retest confirmed **`0` occurrences of `ethertype 0x8808`**.
+- **Kernel `kmod-ledtrig-network` LAN LED (`patches/0025`, removed `patches/0005`):**
+  - Veraxis reported that enabling 2.4 GHz or 5 GHz Wi-Fi turned on the Ethernet LED (`white:lan`) even with all Ethernet cables unplugged, because `0005` bound `white:lan` to `br-lan` (whose carrier comes up when `phy0-ap0`/`phy1-ap0` join the bridge).
+  - Following `mietekn`'s recommendation, switched `led-lan` in the DTS to `linux,default-trigger = "network"`, `family = "lan"`, `mode = "link"`, added `kmod-ledtrig-network` to `DEVICE_PACKAGES`, and added `/etc/uci-defaults/99-ax23-migrate-lan-led` to remove the old `br-lan` UCI entry on `sysupgrade` while keeping custom overrides.
+  - Hardware test confirmed `ledtrig_network` registered `lan1`-`lan4` (`LED white:lan - trigger lan(link) attached`), turning `white:lan` OFF immediately when LAN cables are unplugged (even with a Wi-Fi client connected) and solid ON without blinking when a LAN cable is plugged in.
+- **Final `v0.7-4` build SHA-256 (clean build without default password; host `unittest`, `check_ath11k_ring_alloc`, `check_ath11k_cleanup`, `check_mpd_recovery` `S1`-`S10`, and `tools/prepare-openwrt.sh` all `PASS`):**
+  - `openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2-initramfs-uImage.itb`: `13cd4ffe894ceea228fdbe6b76ee8684985410efbfb6d0077f9557e84537d466`
+  - `openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2-initramfs-factory.ubi`: `54b7a898d805e239d13a6cbe016addc44be254029666f74da88572c57ec2cfba`
+  - `openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2-squashfs-factory.ubi`: `bcf27b611d344addefcfad92a116b3930b0726f2d99125a797aee5e9eeaba457`
+  - `openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2-squashfs-sysupgrade.bin`: `9093f66a3c1dd8998379c685bfd78cf77fa95656a9431d507fd6088cd7f88f1f`
+  - `openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2.manifest`: `6b5fe61cce7049f9e3d32a2f74d70aa76dfb741fc1b68ff0b6ac30d1ef6015a9`
 
 ## Remaining validation items
 

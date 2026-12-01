@@ -20,7 +20,7 @@ from pathlib import Path
 RINGS = [
     ("WBM idle link", 8, 32768, 1),
     ("REO destination", 64, 2048, 4),
-    ("TX completion (961)", 32, 2048, 1),
+    ("TX completion (961)", 32, 4096, 1),
     ("RX release", 32, 1024, 1),
     ("RXDMA error destination (962)", 32, 1024, 1),
     ("TCL data", 32, 512, 1),

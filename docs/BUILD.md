@@ -62,7 +62,7 @@ patch -p1 < /path/to/ax23v2-public/patches/0001-add-tplink-archer-ax23-v2-caldat
 
 ### Add default network, factory MAC, and LED configurations
 
-Apply patches 0002 through 0005 to configure networking, factory MAC extraction, and LED triggers:
+Apply patches 0002 through 0004 (plus 0023 and 0025 after adding the device snippet) to configure networking, factory MAC extraction, and front panel LEDs:
 
 1. **Network interfaces (LAN/WAN port mapping):**
    ```sh
@@ -85,12 +85,12 @@ Apply patches 0002 through 0005 to configure networking, factory MAC extraction,
    ```
    Reads the 6-byte binary factory MAC from `/tmp/tp_data/default-mac` in `ipq50xx_setup_macs()`, assigning base MAC to `lan` and `base + 1` to `wan`.
 
-4. **LED defaults and event-driven WAN LED:**
+4. **Front panel LEDs (event-driven WAN LED + kernel `kmod-ledtrig-network` LAN LED):**
    ```sh
-   patch -p1 < /path/to/ax23v2-public/patches/0005-add-tplink-archer-ax23-v2-led-defaults.patch
    patch -p1 < /path/to/ax23v2-public/patches/0023-add-tplink-archer-ax23-v2-wan-led-hotplug.patch
+   patch -p1 < /path/to/ax23v2-public/patches/0025-qualcommax-ipq50xx-ax23-v2-lan-led-network-trigger.patch
    ```
-   `0005` sets `white:lan` to solid link on `br-lan` via `01_leds`. `0023` manages `white:wan` (physically green) and `amber:wan` (physically amber) in 3 states (OFF when unplugged, amber when link is up without WAN IP, green when WAN is up) via `netifd` iface hotplug and boot init. You can also apply the entire patch series automatically with `tools/prepare-openwrt.sh`.
+   `0023` manages `white:wan` (physically green) and `amber:wan` (physically amber) in 3 states (OFF when unplugged, amber when link is up without WAN IP, green when WAN is up) via `netifd` iface hotplug and boot init. `0025` adds `kmod-ledtrig-network` to `DEVICE_PACKAGES` (paired with `linux,default-trigger = "network"`, `family = "lan"`, `mode = "link"` in the DTS so `white:lan` tracks physical `lan1`-`lan4` carrier directly) and migrates legacy `br-lan` UCI entries on `sysupgrade`. You can also apply the entire patch series automatically with `tools/prepare-openwrt.sh`.
 
 ### Add the device definition
 
@@ -183,23 +183,26 @@ Read `TESTING.md` before flashing.
 - `CONFIG_SERIAL_AMBA_PL011` / `_CONSOLE` were enabled in `target/linux/qualcommax/config-6.18` specifically to allow booting the initramfs image under QEMU's `virt` machine for userspace-level smoke testing. **This does not exercise the IPQ5018 SoC, RTL8367 switch, NAND, or either radio.** A QEMU boot only demonstrates that the initramfs userspace itself is not broken. See `TESTING.md`.
 - Wi-Fi compatibility was deliberately outside early testing scope (v0.1 through v0.5). While caldata offsets (0x1000 for IPQ5018 and 0x26800 for QCN6122 in `0:ART`) were confirmed bit-for-bit against hardware dumps, earlier builds lacked `board-2.bin` packages and low-memory `ath11k` ring sizing. See the `v0.6-wifi-integration` section below and `docs/KNOWN-ISSUES.md`, Section 2.
 
-## 6. UNIPHY preconfig (`0006`), Wi-Fi / Q6 recovery (`0007`–`0017`), and `v0.7` tuning / A/B `sysupgrade` (`0018`–`0021`)
+## 6. UNIPHY preconfig (`0006`), Wi-Fi / Q6 recovery (`0007`-`0017`), and `v0.7` tuning / A/B `sysupgrade` / LED & PAUSE fixes (`0019`-`0025`)
 
-After applying patches `0001` through `0005` and adding the device definition snippet to `target/linux/qualcommax/image/ipq50xx.mk` (Section 2), apply patches `0006` through `0021` at the OpenWrt source root:
+After applying patches `0001` through `0004` and adding the device definition snippet to `target/linux/qualcommax/image/ipq50xx.mk` (Section 2), apply patches `0006` through `0025` at the OpenWrt source root (or run `tools/prepare-openwrt.sh` to apply the full set in one step):
 
 ```sh
 for p in /path/to/ax23v2-public/patches/000{6..9}-*.patch \
          /path/to/ax23v2-public/patches/001{0..9}-*.patch \
-         /path/to/ax23v2-public/patches/002{0..1}-*.patch; do
+         /path/to/ax23v2-public/patches/002{0..5}-*.patch; do
     git apply --check "$p" && git apply "$p"
 done
 ```
 
-What `0018`–`0021` add on top of `v0.6`:
-- `0018`: `/etc/init.d/ax23-smp-affinity` to pin QCN6122 IRQs to `CPU1` at boot.
-- `0019`: `/etc/sysctl.d/99-ax23-vm.conf` (`vm.min_free_kbytes = 8192`) and `99-ax23-network-tuning` (`flow_offloading=1`, `packet_steering=1`).
+What `0019`-`0025` add on top of `v0.6`:
+- `0019`: `/etc/sysctl.d/99-ax23-vm.conf` (`vm.min_free_kbytes = 8192`) and `99-ax23-network-tuning` (`flow_offloading=1`, `packet_steering=2` when unset).
 - `0020`: strips unused USB, RTC, and ext4 packages from `DEVICE_PACKAGES` (`ipq50xx.mk`).
 - `0021`: adds `tplink,archer-ax23-v2` A/B `sysupgrade` support to `platform.sh` (`mercusys,mr80x-v2` pattern).
+- `0022`: adds the `ax23-radio` package (DT-based QCN6122 IRQ affinity + OF-alias Wi-Fi LED binding).
+- `0023`: adds event-driven 3-state `white:wan` / `amber:wan` WAN LED hotplug and `sysupgrade` migration.
+- `0024`: adds `0958a-net-stmmac-dwmac1000-keep-PAUSE-frames-out-of-the-receive-path.patch` (by Stanislaw Pal / `kuncy7`) so IEEE 802.3x PAUSE frames (`0x8808`) stay in MAC flow control.
+- `0025`: adds `kmod-ledtrig-network` to `DEVICE_PACKAGES` for kernel `lan(link)` tracking on `lan1`-`lan4` and migrates legacy `br-lan` LAN LED entries on `sysupgrade`.
 
 ### Supplying local `board-2.bin` files for `ipq-wifi-tplink_archer-ax23-v2` (patch `0015`)
 
