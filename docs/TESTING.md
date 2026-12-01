@@ -11,6 +11,8 @@
 
 The [`archer-ax23-v2-port-status.md`](archer-ax23-v2-port-status.md) file contains
 historical review snapshots; this document tracks the active hardware validation log.
+For the step-by-step persistent NAND installation, A/B boot slot, boot watchdog, and
+HTTP recovery guide, see [`RFC.md`](RFC.md).
 
 ## Validation matrix
 

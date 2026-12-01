@@ -174,7 +174,7 @@ openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2.manifest
 - **Persistent NAND installation (`squashfs-factory.ubi`):** Validated on physical hardware by flashing the inactive slot (`mtd11` or `mtd12`) with `ubiformat` and switching `tp_boot_idx` via `fw_setenv`. Keep a backup of the stock TP-Link firmware image on hand; TP-Link's stock HTTP recovery works from OpenWrt if you ever need to restore factory firmware.
 - **Upgrades from `v0.7` onward (`squashfs-sysupgrade.bin`):** Native A/B `sysupgrade` (via LuCI or CLI) is supported via patch `0021` (`platform.sh`). It flashes the inactive slot and only flips `tp_boot_idx` after flashing succeeds, leaving the previous slot as fallback. Do **not** run `sysupgrade` from builds older than `v0.7` (they lack the `tplink,archer-ax23-v2` case in `platform.sh`).
 
-Read `TESTING.md` before flashing.
+Read [`TESTING.md`](TESTING.md) and [`RFC.md`](RFC.md) before flashing to NAND.
 
 ## Known build-time caveats
 

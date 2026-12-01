@@ -52,8 +52,9 @@ AX23 v1, which is MediaTek MT7621-based and already officially supported by Open
 >   entries stay untouched, and the previous slot remains intact as fallback. Stock TP-Link
 >   HTTP recovery was also verified from OpenWrt.
 >
-> See [`docs/TESTING.md`](docs/TESTING.md) for the full hardware test log and
-> [`docs/BUILD.md`](docs/BUILD.md) for build instructions.
+> See [`docs/RFC.md`](docs/RFC.md) for the step-by-step persistent NAND flashing, A/B boot slot,
+> watchdog, and recovery guide, [`docs/TESTING.md`](docs/TESTING.md) for the full hardware test log,
+> and [`docs/BUILD.md`](docs/BUILD.md) for build instructions.
 
 
 <div align="center">
@@ -86,6 +87,7 @@ the EX511 v2 report does not validate this board.
 |---|---|
 | `docs/HARDWARE.md` | SoC, RAM, flash, switch, radios, GPIO map, NAND partition layout |
 | `docs/BUILD.md` | How to reproduce the build from this tree |
+| `docs/RFC.md` | Safe persistent NAND flashing, A/B boot slots, boot watchdog (`v0.6+`), native `sysupgrade` (`v0.7+`), and recovery guide |
 | `docs/DEVICE-TREE.md` | Walkthrough of the device tree and the decisions behind it |
 | `docs/RESEARCH.md` | Vendor firmware / kernel module analysis that informed the port |
 | `docs/FIRMWARE-EXTRACTION-METHOD.md` | How the vendor firmware image itself was unpacked (signature, decryption, UBI/FIT/SquashFS) - the pipeline that made `RESEARCH.md` possible |
@@ -151,4 +153,4 @@ repository author, except where it describes or credits someone else's work.
 
 ## Additional v0.7 / v0.8 references
 
-See [v0.7 build, controls and rollback](docs/V07.md), [source comparison](reports/AX23-V06-WORKING-VS-STANDALONE.md), [hardware test plan](reports/AX23-V07-HARDWARE-TEST-PLAN.md) and [v0.8 NSS feasibility](reports/AX23-V08-NSS-FEASIBILITY.md).
+See [persistent NAND flashing & recovery RFC](docs/RFC.md), [v0.7 build, controls and rollback](docs/V07.md), [source comparison](reports/AX23-V06-WORKING-VS-STANDALONE.md), [hardware test plan](reports/AX23-V07-HARDWARE-TEST-PLAN.md) and [v0.8 NSS feasibility](reports/AX23-V08-NSS-FEASIBILITY.md).
