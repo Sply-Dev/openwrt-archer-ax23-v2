@@ -153,4 +153,4 @@ repository author, except where it describes or credits someone else's work.
 
 ## Additional v0.7 / v0.8 references
 
-See [persistent NAND flashing & recovery RFC](docs/RFC.md), [v0.7 build, controls and rollback](docs/V07.md), [source comparison](reports/AX23-V06-WORKING-VS-STANDALONE.md), [hardware test plan](reports/AX23-V07-HARDWARE-TEST-PLAN.md) and [v0.8 NSS feasibility](reports/AX23-V08-NSS-FEASIBILITY.md).
+See [persistent NAND flashing & recovery RFC](docs/RFC.md), [historical v0.7 PR #4 review notes](reports/AX23-V07-PR4-REVIEW.md), [source comparison](reports/AX23-V06-WORKING-VS-STANDALONE.md), [hardware test plan](reports/AX23-V07-HARDWARE-TEST-PLAN.md) and [v0.8 NSS feasibility](reports/AX23-V08-NSS-FEASIBILITY.md).
