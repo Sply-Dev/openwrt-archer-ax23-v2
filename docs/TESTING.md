@@ -60,8 +60,8 @@ HTTP recovery guide, see [`RFC.md`](RFC.md).
 - Root-caused the preinit mount failure: a leftover `09_mount_tp_data.orig` patch backup file was being sourced alphabetically after `09_mount_tp_data`, silently redefining the preinit function without the AX23 v2 case.
 - Removed `.orig` and added `.gitignore` rules.
 - Hardware verification confirmed that `tp_data` mounts automatically at boot without manual intervention.
-- `ip link show br-lan` showed factory MAC `78:20:51:cc:75:78` (matching router label).
-- `ip addr show wan` showed factory MAC `78:20:51:cc:75:79` (`base + 1`).
+- `ip link show br-lan` showed factory MAC `78:20:51:xx:xx:78` (matching router label).
+- `ip addr show wan` showed factory MAC `78:20:51:xx:xx:79` (`base + 1`).
 - WAN link negotiation and external ping to 1.1.1.1 were re-verified clean.
 
 ### v0.5 (2026-11-20): UNIPHY PCS preconfiguration

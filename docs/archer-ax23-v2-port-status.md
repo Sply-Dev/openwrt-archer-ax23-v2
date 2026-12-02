@@ -71,8 +71,8 @@ Snapshot date: 2026-10-17. Current post-snapshot update: 2026-11-30.
 >   was loaded alphabetically by `/etc/preinit`, silently redefining `preinit_mount_tp_data`
 >   without the AX23 v2 board case. In v0.4-3, `.orig` was deleted and build caches cleared.
 >   Physical hardware testing by Veraxis confirmed `tp_data` mounts automatically during preinit:
->   `br-lan` was assigned factory MAC `78:20:51:cc:75:78` (matching the unit label) and `wan` was
->   assigned `78:20:51:cc:75:79` (`base + 1`).
+>   `br-lan` was assigned factory MAC `78:20:51:xx:xx:78` (matching the unit label) and `wan` was
+>   assigned `78:20:51:xx:xx:79` (`base + 1`).
 > - **Switch & WAN Connectivity:** Hardware testing confirmed external WAN port link negotiation
 >   at 1Gbps/Full and successful external ICMP ping from the router (`ping -c 5 1.1.1.1`, 0% loss, ~10ms).
 >   LAN-to-LAN forwarding across `br-lan` ports 1-4 was confirmed in v0.3. Client LAN-to-WAN routing

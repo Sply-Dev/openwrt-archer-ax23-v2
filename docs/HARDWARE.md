@@ -55,8 +55,8 @@ supported by the carried `777-01..10` switch patch series.
 
 | Component | Detail |
 |---|---|
-| Chip | Realtek RTL8367S-VB |
-| Chip ID | `0x6642`, chip revision `0x0010`. `[VERIFIED]` by static analysis of vendor `qca-ssdk.ko` and runtime probe by the `rtl8365mb` driver over MDIO (`rtl8365mb-mdio: found an RTL8367S-VB switch`). This confirms the chip as RTL8367S-VB, "family D" in Realtek's naming. |
+| Chip | Realtek RTL8367S (family C) or RTL8367S-VB (family D), depending on retail batch |
+| Chip ID | `0x6367` rev `0x00A0` (`RTL8367S`, family C) or `0x6642` rev `0x0010` (`RTL8367S-VB`, family D). Both have been `[VERIFIED]` on physical retail units by the `rtl8365mb` driver over MDIO (`found an RTL8367S switch` on AX23 v2; `found an RTL8367S-VB switch` on AX21 v5 / family-D batches) and are covered by the carried `777-01..10` patch series. |
 | Reset GPIO | GPIO39, read from the live OEM device tree; GPIO33 is the 2.4 GHz LED |
 | Uplink | GMAC1 → UNIPHY0 → switch CPU port 6. Configured as HSGMII 2.5G (`2500base-x`) with flow control. Verified up at 2.5 Gbps in OpenWrt boots. |
 | LAN ports | 1, 2, 3, 4 (`[REPORTED]` `br-lan` membership and LAN-to-LAN forwarding verified in v0.3) |
@@ -108,7 +108,7 @@ CA/default/lib/firmware/IPQ5018/WIFI_FW/qcn6122/bdwlan.b60   (128KB, 5GHz)
 ```
 
 The OEM `wifi_fw_mount` init script symlinks this `WIFI_FW/` directory to
-`/lib/firmware/IPQ5018/` at runtime. Offsets in the `ART` NAND partition (`0x1000` for 2.4 GHz and `0x26800` for 5 GHz) were confirmed bit-for-bit against hardware partition dumps (`[VERIFIED]`), which carry per-unit factory RF calibration bytes where the squashfs `bdwlan.b24`/`b60` templates are zero-filled. On stock firmware running on physical hardware (`[VERIFIED]`), `ath0` (2.4 GHz) reports `Tx-Power: 24 dBm` / `Noise level: -101 dBm` and `ath1` (5 GHz) reports `Tx-Power: 26 dBm` / `Noise level: -97 dBm`. In OpenWrt builds v0.1-v0.5, radio bring-up failed with QMI board-file error `-12` because no `board-2.bin` package was installed in the rootfs (`[VERIFIED]`). Build `v0.6-test` adds `ipq-wifi-tplink_archer-ax23-v2` and low-memory `ath11k` / Q6 recovery patches (`0007`-`0016`); whether this resolves radio initialization on physical hardware remains `[OPEN]` until `v0.6-test` is booted on a physical unit. See [`KNOWN-ISSUES.md`](KNOWN-ISSUES.md) Section 2.
+`/lib/firmware/IPQ5018/` at runtime. Offsets in the `ART` NAND partition (`0x1000` for 2.4 GHz and `0x26800` for 5 GHz) were confirmed bit-for-bit against hardware partition dumps (`[VERIFIED]`), which carry per-unit factory RF calibration bytes where the squashfs `bdwlan.b24`/`b60` templates are zero-filled. On stock firmware running on physical hardware (`[VERIFIED]`), `ath0` (2.4 GHz) reports `Tx-Power: 24 dBm` / `Noise level: -101 dBm` and `ath1` (5 GHz) reports `Tx-Power: 26 dBm` / `Noise level: -97 dBm`. In OpenWrt builds v0.1-v0.5, radio bring-up failed with QMI board-file error `-12` because no `board-2.bin` package was installed in the rootfs (`[VERIFIED]`). Starting in `v0.6` (and validated through `v0.7-4`), `ipq-wifi-tplink_archer-ax23-v2` and the low-memory `ath11k` / Q6 recovery patches (`0007`-`0016`) resolved radio bring-up on physical hardware (`[VERIFIED]`, both Wi-Fi 6 APs active at factory TX power). See [`KNOWN-ISSUES.md`](KNOWN-ISSUES.md) Section 2 and [`TESTING.md`](TESTING.md).
 
 ## UART
 

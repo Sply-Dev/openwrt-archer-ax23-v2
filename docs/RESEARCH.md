@@ -152,8 +152,9 @@ Together, the OEM runtime measurement and OpenWrt link logs support HSGMII 2.5G
 operation. Subsequent testing on physical hardware confirmed external-port packet
 forwarding: `br-lan` LAN1–4 forwarding was confirmed in v0.3, and WAN 1Gbps link
 negotiation and router external ICMP ping were confirmed in v0.4-2 / v0.4-3.
-Client LAN-to-WAN routing/NAT and sustained throughput under load remain to be tested;
-see `TESTING.md` and `KNOWN-ISSUES.md` §4.
+Client LAN-to-WAN NAT routing and sustained throughput were subsequently verified on
+physical hardware through `v0.7-4` (up to 763/663 Mbps wired and 514/570 Mbps on 5 GHz
+pre-NSS, with zero interface errors); see `TESTING.md` and `KNOWN-ISSUES.md` §4 and §10.
 
 ## Port mapping
 
@@ -189,10 +190,11 @@ documented here for completeness.
   family and was used to *identify* stripped functions by structural comparison,
   not assumed to be identical to the compiled binary. Every finding above states
   whether it was confirmed against the disassembly, the source, or both.
-- While basic external-port forwarding (`br-lan` LAN-to-LAN in v0.3, WAN negotiation
-  and external ICMP ping in v0.4-2/v0.4-3) has been verified on hardware, client
-  LAN-to-WAN NAT forwarding, pause-frame exchange under heavy traffic, and maximum
-  throughput have not yet been benchmarked.
+- External-port forwarding (`br-lan` LAN-to-LAN in v0.3, WAN negotiation and external
+  ICMP ping in v0.4-2/v0.4-3), client LAN-to-WAN NAT throughput (through v0.7-4, up to
+  763/663 Mbps wired pre-NSS), and PAUSE-frame handling under load (zero interface errors;
+  cosmetic `0x8808` RX log noise removed by patch `0024` / `0958a` in v0.7-4) have all
+  been verified on physical hardware. See `TESTING.md` and `KNOWN-ISSUES.md` §10.
 - This analysis used firmware 1.1.2's `qca-ssdk.ko`. `KNOWN-ISSUES.md` §7 already
   established that the RTL8367-relevant code is byte-identical between the 1.0.1
   and 1.1.2 builds, so these findings are expected to apply equally to both.

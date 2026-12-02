@@ -1,5 +1,8 @@
 # AX23 v2 contribution inventory (`v0.6-wifi-integration`)
 
+> [!NOTE]
+> Historical snapshot recording the `v0.5 -> v0.6` integration transition. Later patches (`0018`-`0025`, covering `v0.7` through `v0.7-4`) are documented in [`TESTING.md`](TESTING.md) and [`BUILD.md`](BUILD.md).
+
 Baseline: `Sply-Dev/openwrt-archer-ax23-v2` `main` at `c4fe9ad` (which includes patches `0001`–`0005` plus `0006-qualcommax-ipq50xx-uniphy-pcs-preconfig.patch` from v0.5). The external engineering source evaluated here is [`john35413/openwrt-archer-ax23-v2-build`](https://github.com/john35413/openwrt-archer-ax23-v2-build) (`dev` at `ed48a54`) and PR #2 ([`Sply-Dev/openwrt-archer-ax23-v2#2`](https://github.com/Sply-Dev/openwrt-archer-ax23-v2/pull/2)).
 
 Because `patches/0006-qualcommax-ipq50xx-uniphy-pcs-preconfig.patch` occupies slot `0006` on `main`, the seven patches from PR #2 are renumbered `0007` through `0013` on `v0.6-wifi-integration` (with the `rproc_shutdown()`/`RPROC_CRASHED` refcount fix folded into `0012`), followed by four fast-win patches (`0014` through `0017`) selected from the 27-patch standalone tree.

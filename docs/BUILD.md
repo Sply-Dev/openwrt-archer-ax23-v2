@@ -1,6 +1,6 @@
 # Build instructions
 
-These instructions describe how to reproduce the OpenWrt build for the TP-Link Archer AX23 v2. See `TESTING.md` for the current hardware-validation status. The port has been validated on physical hardware through `v0.7-1`, including persistent NAND installation (`squashfs-factory.ubi`), dual-radio Wi-Fi 6, and native A/B `sysupgrade` via LuCI.
+These instructions describe how to reproduce the OpenWrt build for the TP-Link Archer AX23 v2. See `TESTING.md` for the current hardware-validation status. The port has been validated on physical hardware through `v0.7-4`, including persistent NAND installation (`squashfs-factory.ubi`), dual-radio Wi-Fi 6, and native A/B `sysupgrade` via LuCI.
 
 ## Prerequisites
 
@@ -138,7 +138,7 @@ For an initramfs image intended for non-persistent testing, also enable:
 CONFIG_TARGET_ROOTFS_INITRAMFS=y
 ```
 
-**Hardware validation through v0.5 was conducted using the initramfs image booted from RAM.** See `TESTING.md` for the full test results and remaining items.
+**Hardware validation through v0.5 was conducted using the initramfs image booted from RAM; from v0.6 through v0.7-4, validation also covers persistent NAND installation (`squashfs-factory.ubi`) and native A/B `sysupgrade` (`squashfs-sysupgrade.bin`).** See `TESTING.md` and `RFC.md` for full test results and installation procedures.
 
 ## 4. Build
 

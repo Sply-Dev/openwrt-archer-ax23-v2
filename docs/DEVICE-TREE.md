@@ -38,9 +38,10 @@ is not shared between the two boards' patch sets.
 upstream tree ship with (many have 512MB or 1GB). In this DTS:
 
 - `chosen { bootargs-append = " root=/dev/ubiblock0_1 coherent_pool=2M"; };` sets the
-  root device to `/dev/ubiblock0_1` and the coherent DMA pool to 2MB. This records
-  the configured boot argument, its runtime impact has not been validated on
-  physical hardware. `root=/dev/ubiblock0_1` is the standard pattern across
+  root device to `/dev/ubiblock0_1` and the coherent DMA pool to 2MB. Persistent NAND
+  boot via `ubiblock0_1` and steady-state RAM headroom (~64 MiB available after the
+  `v0.7-1` reserved-memory reclaim) have been validated on physical hardware through
+  `v0.7-4`. `root=/dev/ubiblock0_1` is the standard pattern across
   `qualcommax/ipq50xx` SPI-NAND devices (AX55 v1, AX850, WRC-X3000GS2, and others):
   the kernel attaches the `rootfs` NAND partition as a UBI volume at runtime, and
   `ubiblock0_1` is the block device exposed after that attach. It is not specific to
@@ -125,9 +126,10 @@ adopted (replacing an earlier, less complete v1 revision of eight patches).
   without zeroing regdomain words (`0x34` is already `0x0000` in factory `0:ART`). In builds
   v0.1-v0.5, runtime radio initialization failed during ath11k board-data fetching (error
   `-12`) because no `board-2.bin` package was installed in the rootfs (`[VERIFIED]`). Build
-  `v0.6-test` adds `ipq-wifi-tplink_archer-ax23-v2` (`0015`) and low-memory `ath11k` / Q6
-  recovery patches (`0007`-`0016`); runtime radio operation on physical hardware remains
-  `[OPEN]` pending `v0.6-test` validation; see [`KNOWN-ISSUES.md`](KNOWN-ISSUES.md) Section 2.
+  `v0.6` added `ipq-wifi-tplink_archer-ax23-v2` (`0015`) and low-memory `ath11k` / Q6
+  recovery patches (`0007`-`0016`); dual-radio Wi-Fi 6 operation (both 2.4 GHz and 5 GHz
+  APs at factory TX power) is `[VERIFIED]` on physical hardware through `v0.7-4`. See
+  [`KNOWN-ISSUES.md`](KNOWN-ISSUES.md) Section 2 and [`TESTING.md`](TESTING.md).
 
 ## NAND and boot slot selection
 
@@ -163,6 +165,13 @@ hardware testing and forensics:
   2/2 soft reboots clean after the UNIPHY PCS preconfiguration (patch `0006`).
   See [`TESTING.md`](TESTING.md).
 
+- **Dual-radio Wi-Fi 6 bring-up:** Resolved in `v0.6` and validated through `v0.7-4`
+  on physical hardware (IPQ5018 2.4 GHz + QCN6122 5 GHz, `0:ART`-derived `board-2.bin`,
+  low-memory `ath11k` rings, and Q6 multi-PD recovery).
+- **Persistent NAND installation and A/B `sysupgrade`:** Resolved in `v0.7` (`patches/0021`
+  in `platform.sh`, `tp_boot_idx` slot flipping, and verified TP-Link HTTP recovery). See
+  [`RFC.md`](RFC.md) and [`TESTING.md`](TESTING.md).
+
 **Remaining open items:**
-- Physical hardware validation of `v0.6-test` dual-radio Wi-Fi bring-up (`[OPEN]` on hardware; host-side `-12` rootfs fix and low-memory ring patches are `[VERIFIED]` in the compiled tree).
-- Persistent flash installation and dual-boot A/B handling via `platform.sh` (`[OPEN]`).
+- `v0.8` NSS hardware acceleration integration on Linux 6.18 (keeping the upstream Realtek DSA stack).
+- Upstream OpenWrt mainline PR preparation once `v0.8`-`v1.0` stabilize.

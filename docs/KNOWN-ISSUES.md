@@ -55,7 +55,7 @@ In builds v0.1 through v0.5, both radios reached the QMI board-data request stag
 3. **Selector format and TLV structure required by `ath11k` (`core.c`):**
    - From the OEM FIT DTB (`ax23-oem-fit.dts`), the vendor QSDK `cnss2` driver defines `qcom,board_id = <0x24>` (decimal `36`) for IPQ5018 and `qcom,board_id = <0x60>` (decimal `96`) for QCN6122. In contrast, OpenWrt's `ath11k` queries the silicon OTP `board_id` over QMI (`255` / `0xff` when unprogrammed) and formats the lookup string in decimal (`qmi-board-id=%d`).
    - `ath11k_core_parse_bd_ie_board()` requires a 20-byte padded header (`"QCA-ATH11K-BOARD\0\0\0\0"`), unpadded `strlen(boardname)` in `ATH11K_BD_IE_BOARD_NAME`, and **one separate outer `ATH11K_BD_IE_BOARD` TLV per selector name** (because the parser executes `goto out;` on the first `ATH11K_BD_IE_BOARD_NAME` mismatch inside an outer IE).
-   - **Host-side resolution in `v0.6-test` (`[VERIFIED]` in compiled rootfs; `[OPEN]` on physical hardware):** Patch `0015` adds `package/firmware/ipq-wifi-tplink-archer-ax23-v2` to `DEVICE_PACKAGES`, and `board2-builder-fixed.py` packages the 128 KiB BDFs into validated `board-2.bin` containers covering both `qmi-board-id=255` and `qmi-board-id=36` (IPQ5018) / `96` (QCN6122). Both files (`f4fa2571...` and `eaed9cac...`) are verified embedded in the compiled `v0.6-test` `root-qualcommax`; physical hardware verification remains `[OPEN]`.
+   - **Resolution in `v0.6` through `v0.7-4` (`[RESOLVED]` on physical hardware):** Patch `0015` adds `package/firmware/ipq-wifi-tplink-archer-ax23-v2` to `DEVICE_PACKAGES`, and `board2-builder-fixed.py` packages the 128 KiB BDFs into validated `board-2.bin` containers covering both `qmi-board-id=255` and `qmi-board-id=36` (IPQ5018) / `96` (QCN6122). Both files (`f4fa2571...` and `eaed9cac...`) were verified in the compiled rootfs and validated on physical hardware with both radios bringing up live Wi-Fi 6 APs at full factory TX power (`26 dBm` on 5 GHz).
 
 ### 2.2. Factory `0:ART` calibration vs. OEM rootfs `bdwlan.b24`/`b60`, and why `ath11k_remove_regdomain` must not run (`[VERIFIED]`)
 
@@ -114,7 +114,7 @@ random MAC for Qualcomm driver initialization.
 TP-Link stores factory calibration and device data in an authenticated UBIFS volume on NAND
 partition `tp_data` (`/dev/mtd13`).
 Inside `tp_data` (file `default-mac`), the factory MAC is stored as 6 raw binary bytes
-(e.g., `EC:B9:31:C6:B8:54`, OUI `EC:B9:31` registered to TP-Link Technologies Co.,Ltd.).
+(e.g., `EC:B9:31:xx:xx:54`, OUI `EC:B9:31` registered to TP-Link Technologies Co.,Ltd.).
 
 ### OpenWrt Resolution
 1. **Preinit mount (`0004`):** `target/linux/qualcommax/ipq50xx/base-files/lib/preinit/09_mount_tp_data`
@@ -131,7 +131,7 @@ testing, `tp_data` mounted automatically during preinit and both `br-lan` and `w
 up with the correct factory MAC matching the router's physical label.
 
 ### LED Behavior (LAN & Dual-Color WAN)
-- **LAN LED (`white:lan`, physically green):** Set to solid `link` on `br-lan` via `01_leds` (`patches/0005`).
+- **LAN LED (`white:lan`, physically green):** Driven directly in kernel space by `kmod-ledtrig-network` (`patches/0025` + DTS `linux,default-trigger = "network"` and `mode = "link"`), tracking physical `lan1`-`lan4` carrier without turning on for Wi-Fi-only clients.
 - **Wi-Fi LEDs (`white:wlan2g`, `white:wlan5g`, physically green):** Bound dynamically via DT OF-aliases by `ax23-radio` (`patches/0022`, default solid `link`, optional `activity`).
 - **Dual-Color WAN Globe (`white:wan` green / `amber:wan` amber, GPIO13 / GPIO12):** Managed by `/usr/libexec/ax23-wan-led` (`patches/0023`) via `netifd` iface hotplug (`ifup`/`ifdown`/`ifupdate`/`iflink` on `wan`/`wan6`) and `START=97` boot init with 3 states matching stock TP-Link behavior: OFF when no physical carrier is present (`carrier=0`, cable unplugged), solid amber when physical link is present without an active WAN interface (`carrier=1`, WAN down), and solid green when WAN is up. Zero background polling, with full respect for manual `/etc/config/system` LED overrides.
 
@@ -230,6 +230,7 @@ cleanly handled through phylink PCS.
 
 ## 10. `pause` on the GMAC1/CPU-port fixed-link
 
-`[VERIFIED]` by source inspection. The `pause;` property in DTS is honored by the
-generic forced-mode path in `rtl8365mb_ext_config_forcemode()`. Physical flow control
-under heavy network load remains to be benchmarked.
+`[VERIFIED]` on physical hardware through `v0.7-4`. The `pause;` property in DTS is honored by the
+generic forced-mode path in `rtl8365mb_ext_config_forcemode()`. Heavy-load testing confirmed zero
+interface CRC/FIFO/drop errors on the 2.5G trunk, and patch `0024` (`0958a-net-stmmac-dwmac1000-keep-PAUSE-frames-out-of-the-receive-path.patch`)
+eliminated the cosmetic `non-realtek ethertype 0x8808` PAUSE-frame log warnings under high wired/Wi-Fi throughput.
