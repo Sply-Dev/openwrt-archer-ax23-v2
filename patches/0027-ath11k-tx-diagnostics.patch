@@ -1,0 +1,252 @@
+Subject: [PATCH] ath11k: separate TX resource exhaustion counters
+
+diff --git a/package/kernel/mac80211/patches/ath11k/966a-wifi-ath11k-tx-resource-counters.patch b/package/kernel/mac80211/patches/ath11k/966a-wifi-ath11k-tx-resource-counters.patch
+new file mode 100644
+--- /dev/null
++++ b/package/kernel/mac80211/patches/ath11k/966a-wifi-ath11k-tx-resource-counters.patch
+@@ -0,0 +1,245 @@
++diff --git a/drivers/net/wireless/ath/ath11k/debugfs.c b/drivers/net/wireless/ath/ath11k/debugfs.c
++index 7092261..2fb1e28 100644
++--- a/drivers/net/wireless/ath/ath11k/debugfs.c
+++++ b/drivers/net/wireless/ath/ath11k/debugfs.c
++@@ -731,6 +731,53 @@ static const struct file_operations fops_soc_dp_stats = {
++ 	.llseek = default_llseek,
++ };
++ 
+++static ssize_t ath11k_debugfs_dump_tx_resources(struct file *file,
+++						 char __user *user_buf, size_t count,
+++						 loff_t *ppos)
+++{
+++	struct ath11k_base *ab = file->private_data;
+++	u32 entries = READ_ONCE(ab->dp.tx_comp_ring_size);
+++	u32 limit = entries >= 2 ? entries - 2 : 0;
+++	const int size = 2048;
+++	int i, len = 0;
+++	ssize_t ret;
+++	char *buf;
+++
+++	buf = kmalloc(size, GFP_KERNEL);
+++	if (!buf)
+++		return -ENOMEM;
+++
+++	for (i = 0; i < ab->hw_params.hal_params->num_tx_rings; i++) {
+++		struct dp_tx_ring *ring = &ab->dp.tx_ring[i];
+++
+++		/* A diagnostic snapshot may straddle completion or restart. */
+++
+++		len += scnprintf(buf + len, size - len,
+++				 "tx_idr[%d] limit=%u used=%u peak=%u full=%u other=%u\n",
+++				 i, limit, READ_ONCE(ring->tx_ids_used),
+++				 READ_ONCE(ring->tx_ids_peak), READ_ONCE(ring->tx_idr_full),
+++				 READ_ONCE(ring->tx_idr_other));
+++		len += scnprintf(buf + len, size - len,
+++				 "tx_completion[%d] dma_fail=%u fifo_full=%u invalid_release=%u unknown_fw=%u unknown_non_fw=%u\n",
+++				 i, (u32)atomic_read(&ring->tx_dma_fail),
+++				 (u32)atomic_read(&ring->tx_status_fifo_full),
+++				 (u32)atomic_read(&ring->tx_invalid_release),
+++				 (u32)atomic_read(&ring->tx_unknown_fw),
+++				 (u32)atomic_read(&ring->tx_unknown_non_fw));
+++	}
+++
+++	ret = simple_read_from_buffer(user_buf, count, ppos, buf, len);
+++	kfree(buf);
+++	return ret;
+++}
+++
+++static const struct file_operations fops_tx_resources = {
+++	.read = ath11k_debugfs_dump_tx_resources,
+++	.open = simple_open,
+++	.owner = THIS_MODULE,
+++	.llseek = default_llseek,
+++};
+++
++ static ssize_t ath11k_write_fw_dbglog(struct file *file,
++ 				      const char __user *user_buf,
++ 				      size_t count, loff_t *ppos)
++@@ -861,6 +908,8 @@ int ath11k_debugfs_pdev_create(struct ath11k_base *ab)
++ 
++ 	debugfs_create_file("soc_dp_stats", 0400, ab->debugfs_soc, ab,
++ 			    &fops_soc_dp_stats);
+++	debugfs_create_file("tx_resource_stats", 0400, ab->debugfs_soc, ab,
+++			    &fops_tx_resources);
++ 
++ 	if (ab->hw_params.sram_dump.start != 0)
++ 		debugfs_create_file("sram", 0400, ab->debugfs_soc, ab,
++diff --git a/drivers/net/wireless/ath/ath11k/dp.c b/drivers/net/wireless/ath/ath11k/dp.c
++index 124529c..4f76a23 100644
++--- a/drivers/net/wireless/ath/ath11k/dp.c
+++++ b/drivers/net/wireless/ath/ath11k/dp.c
++@@ -1101,6 +1101,15 @@ int ath11k_dp_alloc(struct ath11k_base *ab)
++ 
++ 	for (i = 0; i < ab->hw_params.hal_params->num_tx_rings; i++) {
++ 		idr_init(&dp->tx_ring[i].txbuf_idr);
+++		dp->tx_ring[i].tx_ids_used = 0;
+++		dp->tx_ring[i].tx_ids_peak = 0;
+++		dp->tx_ring[i].tx_idr_full = 0;
+++		dp->tx_ring[i].tx_idr_other = 0;
+++		atomic_set(&dp->tx_ring[i].tx_dma_fail, 0);
+++		atomic_set(&dp->tx_ring[i].tx_status_fifo_full, 0);
+++		atomic_set(&dp->tx_ring[i].tx_invalid_release, 0);
+++		atomic_set(&dp->tx_ring[i].tx_unknown_fw, 0);
+++		atomic_set(&dp->tx_ring[i].tx_unknown_non_fw, 0);
++ 		spin_lock_init(&dp->tx_ring[i].tx_idr_lock);
++ 		dp->tx_ring[i].tcl_data_ring_id = i;
++ 
++diff --git a/drivers/net/wireless/ath/ath11k/dp.h b/drivers/net/wireless/ath/ath11k/dp.h
++index 166e8a4..cbd72d7 100644
++--- a/drivers/net/wireless/ath/ath11k/dp.h
+++++ b/drivers/net/wireless/ath/ath11k/dp.h
++@@ -85,7 +85,16 @@ struct dp_tx_ring {
++ 	struct dp_srng tcl_data_ring;
++ 	struct dp_srng tcl_comp_ring;
++ 	struct idr txbuf_idr;
++-	/* Protects txbuf_idr and num_pending */
+++	/* Protects the IDR and its counters. */
+++	u32 tx_ids_used;
+++	u32 tx_ids_peak;
+++	u32 tx_idr_full;
+++	u32 tx_idr_other;
+++	atomic_t tx_dma_fail;
+++	atomic_t tx_status_fifo_full;
+++	atomic_t tx_invalid_release;
+++	atomic_t tx_unknown_fw;
+++	atomic_t tx_unknown_non_fw;
++ 	spinlock_t tx_idr_lock;
++ 	struct hal_wbm_release_ring *tx_status;
++ 	int tx_status_head;
++diff --git a/drivers/net/wireless/ath/ath11k/dp_tx.c b/drivers/net/wireless/ath/ath11k/dp_tx.c
++index 341fe28..8520df0 100644
++--- a/drivers/net/wireless/ath/ath11k/dp_tx.c
+++++ b/drivers/net/wireless/ath/ath11k/dp_tx.c
++@@ -79,6 +79,39 @@ enum hal_encrypt_type ath11k_dp_tx_get_encrypt_type(u32 cipher)
++ 	}
++ }
++ 
+++static int ath11k_dp_tx_idr_alloc(struct dp_tx_ring *ring, struct sk_buff *skb,
+++				  unsigned int limit)
+++{
+++	int id;
+++
+++	spin_lock_bh(&ring->tx_idr_lock);
+++	id = idr_alloc(&ring->txbuf_idr, skb, 0, limit, GFP_ATOMIC);
+++	if (id >= 0) {
+++		ring->tx_ids_used++;
+++		ring->tx_ids_peak = max(ring->tx_ids_peak, ring->tx_ids_used);
+++	} else if (id == -ENOSPC) {
+++		ring->tx_idr_full++;
+++	} else {
+++		ring->tx_idr_other++;
+++	}
+++	spin_unlock_bh(&ring->tx_idr_lock);
+++
+++	return id;
+++}
+++
+++static struct sk_buff *ath11k_dp_tx_idr_remove(struct dp_tx_ring *ring, int id)
+++{
+++	struct sk_buff *skb;
+++
+++	spin_lock_bh(&ring->tx_idr_lock);
+++	skb = idr_remove(&ring->txbuf_idr, id);
+++	if (skb)
+++		ring->tx_ids_used--;
+++	spin_unlock_bh(&ring->tx_idr_lock);
+++
+++	return skb;
+++}
+++
++ int ath11k_dp_tx(struct ath11k *ar, struct ath11k_vif *arvif,
++ 		 struct ath11k_sta *arsta, struct sk_buff *skb)
++ {
++@@ -125,10 +158,7 @@ tcl_ring_sel:
++ 	 * completion ring into the tx_status FIFO (head == size - 2 stops it),
++ 	 * so no completion is ever left behind for a later interrupt.
++ 	 */
++-	spin_lock_bh(&tx_ring->tx_idr_lock);
++-	ret = idr_alloc(&tx_ring->txbuf_idr, skb, 0,
++-			dp->tx_comp_ring_size - 2, GFP_ATOMIC);
++-	spin_unlock_bh(&tx_ring->tx_idr_lock);
+++	ret = ath11k_dp_tx_idr_alloc(tx_ring, skb, dp->tx_comp_ring_size - 2);
++ 
++ 	if (unlikely(ret < 0)) {
++ 		if (ring_map == (BIT(num_tx_rings) - 1) ||
++@@ -219,6 +249,7 @@ tcl_ring_sel:
++ 
++ 	ti.paddr = dma_map_single(ab->dev, skb->data, skb->len, DMA_TO_DEVICE);
++ 	if (unlikely(dma_mapping_error(ab->dev, ti.paddr))) {
+++		atomic_inc(&tx_ring->tx_dma_fail);
++ 		atomic_inc(&ab->soc_stats.tx_err.misc_fail);
++ 		ath11k_warn(ab, "failed to DMA map data Tx buffer\n");
++ 		ret = -ENOMEM;
++@@ -278,10 +309,8 @@ fail_unmap_dma:
++ 	dma_unmap_single(ab->dev, ti.paddr, ti.data_len, DMA_TO_DEVICE);
++ 
++ fail_remove_idr:
++-	spin_lock_bh(&tx_ring->tx_idr_lock);
++-	idr_remove(&tx_ring->txbuf_idr,
++-		   FIELD_GET(DP_TX_DESC_ID_MSDU_ID, ti.desc_id));
++-	spin_unlock_bh(&tx_ring->tx_idr_lock);
+++	ath11k_dp_tx_idr_remove(tx_ring,
+++			       FIELD_GET(DP_TX_DESC_ID_MSDU_ID, ti.desc_id));
++ 
++ 	if (tcl_ring_retry)
++ 		goto tcl_ring_sel;
++@@ -297,11 +326,9 @@ static void ath11k_dp_tx_free_txbuf(struct ath11k_base *ab, u8 mac_id,
++ 	struct sk_buff *msdu;
++ 	struct ath11k_skb_cb *skb_cb;
++ 
++-	spin_lock(&tx_ring->tx_idr_lock);
++-	msdu = idr_remove(&tx_ring->txbuf_idr, msdu_id);
++-	spin_unlock(&tx_ring->tx_idr_lock);
++-
+++	msdu = ath11k_dp_tx_idr_remove(tx_ring, msdu_id);
++ 	if (unlikely(!msdu)) {
+++		atomic_inc(&tx_ring->tx_unknown_fw);
++ 		ath11k_warn(ab, "tx completion for unknown msdu_id %d\n",
++ 			    msdu_id);
++ 		return;
++@@ -329,11 +356,9 @@ ath11k_dp_tx_htt_tx_complete_buf(struct ath11k_base *ab,
++ 	struct ath11k *ar;
++ 	struct ath11k_peer *peer;
++ 
++-	spin_lock(&tx_ring->tx_idr_lock);
++-	msdu = idr_remove(&tx_ring->txbuf_idr, ts->msdu_id);
++-	spin_unlock(&tx_ring->tx_idr_lock);
++-
+++	msdu = ath11k_dp_tx_idr_remove(tx_ring, ts->msdu_id);
++ 	if (unlikely(!msdu)) {
+++		atomic_inc(&tx_ring->tx_unknown_fw);
++ 		ath11k_warn(ab, "htt tx completion for unknown msdu_id %d\n",
++ 			    ts->msdu_id);
++ 		return;
++@@ -718,6 +743,7 @@ void ath11k_dp_tx_completion_handler(struct ath11k_base *ab, int ring_id)
++ 	if (unlikely((ath11k_hal_srng_dst_peek(ab, status_ring) != NULL) &&
++ 		     (ATH11K_TX_COMPL_NEXT(dp, tx_ring->tx_status_head) ==
++ 		      tx_ring->tx_status_tail))) {
+++		atomic_inc(&tx_ring->tx_status_fifo_full);
++ 		/* TODO: Process pending tx_status messages when kfifo_is_full() */
++ 		ath11k_warn(ab, "Unable to process some of the tx_status ring desc because status_fifo is full\n");
++ 	}
++@@ -748,17 +774,17 @@ void ath11k_dp_tx_completion_handler(struct ath11k_base *ab, int ring_id)
++ 			continue;
++ 		}
++ 
++-		spin_lock(&tx_ring->tx_idr_lock);
++-		msdu = idr_remove(&tx_ring->txbuf_idr, msdu_id);
+++		if (unlikely(ts.buf_rel_source != HAL_WBM_REL_SRC_MODULE_TQM))
+++			atomic_inc(&tx_ring->tx_invalid_release);
+++
+++		msdu = ath11k_dp_tx_idr_remove(tx_ring, msdu_id);
++ 		if (unlikely(!msdu)) {
+++			atomic_inc(&tx_ring->tx_unknown_non_fw);
++ 			ath11k_warn(ab, "tx completion for unknown msdu_id %d\n",
++ 				    msdu_id);
++-			spin_unlock(&tx_ring->tx_idr_lock);
++ 			continue;
++ 		}
++ 
++-		spin_unlock(&tx_ring->tx_idr_lock);
++-
++ 		ar = ab->pdevs[mac_id].ar;
++ 
++ 		if (atomic_dec_and_test(&ar->dp.num_tx_pending))
