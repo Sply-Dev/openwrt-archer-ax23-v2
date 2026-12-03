@@ -1,0 +1,254 @@
+Subject: [PATCH] mac80211: add AX23 single-ring TXQ backpressure
+
+diff --git b/package/kernel/mac80211/patches/ath11k/967-wifi-ath11k-throttle-single-ring-txqs.patch b/package/kernel/mac80211/patches/ath11k/967-wifi-ath11k-throttle-single-ring-txqs.patch
+new file mode 100644
+index 0000000..ff51d0f
+--- /dev/null
++++ b/package/kernel/mac80211/patches/ath11k/967-wifi-ath11k-throttle-single-ring-txqs.patch
+@@ -0,0 +1,246 @@
++Subject: wifi: ath11k: throttle TXQs before single-ring exhaustion
++
++diff --git a/drivers/net/wireless/ath/ath11k/core.c b/drivers/net/wireless/ath/ath11k/core.c
++index 9b118bf..f5dc461 100644
++--- a/drivers/net/wireless/ath/ath11k/core.c
+++++ b/drivers/net/wireless/ath/ath11k/core.c
++@@ -2504,6 +2504,7 @@ void ath11k_core_pre_reconfigure_recovery(struct ath11k_base *ab)
++ 			continue;
++ 
++ 		ieee80211_stop_queues(ar->hw);
+++		ath11k_mac_txq_stop(ar);
++ 		ath11k_mac_drain_tx(ar);
++ 		ar->state_11d = ATH11K_11D_IDLE;
++ 		complete(&ar->completed_11d_scan);
++diff --git a/drivers/net/wireless/ath/ath11k/core.h b/drivers/net/wireless/ath/ath11k/core.h
++index 8cc90b1..35e30ef 100644
++--- a/drivers/net/wireless/ath/ath11k/core.h
+++++ b/drivers/net/wireless/ath/ath11k/core.h
++@@ -712,6 +712,12 @@ struct ath11k {
++ 	 * channel context data, survey info, test mode data, channel_update_queue.
++ 	 */
++ 	spinlock_t data_lock;
+++	/* Serialize TXQ rounds using the single TCL ring. */
+++	spinlock_t txq_lock;
+++	struct work_struct txq_resume_work;
+++	bool txq_enabled;
+++	bool txq_blocked;
+++	u8 txq_resume_ac;
++ 
++ 	struct list_head arvifs;
++ 	/* should never be NULL; needed for regular htt rx */
++diff --git a/drivers/net/wireless/ath/ath11k/dp_tx.c b/drivers/net/wireless/ath/ath11k/dp_tx.c
++index 8520df0..f4a07a1 100644
++--- a/drivers/net/wireless/ath/ath11k/dp_tx.c
+++++ b/drivers/net/wireless/ath/ath11k/dp_tx.c
++@@ -342,6 +342,7 @@ static void ath11k_dp_tx_free_txbuf(struct ath11k_base *ab, u8 mac_id,
++ 	ar = ab->pdevs[mac_id].ar;
++ 	if (atomic_dec_and_test(&ar->dp.num_tx_pending))
++ 		wake_up(&ar->dp.tx_empty_waitq);
+++	ath11k_mac_txq_release(ar);
++ }
++ 
++ static void
++@@ -371,6 +372,7 @@ ath11k_dp_tx_htt_tx_complete_buf(struct ath11k_base *ab,
++ 
++ 	if (atomic_dec_and_test(&ar->dp.num_tx_pending))
++ 		wake_up(&ar->dp.tx_empty_waitq);
+++	ath11k_mac_txq_release(ar);
++ 
++ 	dma_unmap_single(ab->dev, skb_cb->paddr, msdu->len, DMA_TO_DEVICE);
++ 
++@@ -791,6 +793,7 @@ void ath11k_dp_tx_completion_handler(struct ath11k_base *ab, int ring_id)
++ 			wake_up(&ar->dp.tx_empty_waitq);
++ 
++ 		ath11k_dp_tx_complete_msdu(ar, msdu, &ts);
+++		ath11k_mac_txq_release(ar);
++ 	}
++ }
++ 
++diff --git a/drivers/net/wireless/ath/ath11k/mac.c b/drivers/net/wireless/ath/ath11k/mac.c
++index 37c35bf..695b9c7 100644
++--- a/drivers/net/wireless/ath/ath11k/mac.c
+++++ b/drivers/net/wireless/ath/ath11k/mac.c
++@@ -6546,6 +6546,124 @@ static void ath11k_mac_op_tx(struct ieee80211_hw *hw,
++ 	}
++ }
++ 
+++/* Leave room in the 512-entry TCL ring for non-TXQ submissions. */
+++#define ATH11K_TXQ_HIGH 384
+++#define ATH11K_TXQ_LOW  288
+++
+++static bool ath11k_mac_txq_limited(struct ath11k *ar)
+++{
+++	return ar->ab->hw_params.hal_params->num_tx_rings == 1 &&
+++		(ar->ab->hw_rev == ATH11K_HW_IPQ5018_HW10 ||
+++		 ar->ab->hw_rev == ATH11K_HW_QCN6122_HW10);
+++}
+++
+++/* Caller holds txq_lock. Mark before the second read to close the wake race. */
+++static bool ath11k_mac_txq_can_dequeue(struct ath11k *ar)
+++{
+++	if (ar->txq_blocked ||
+++	    test_bit(ATH11K_FLAG_CRASH_FLUSH, &ar->ab->dev_flags))
+++		return false;
+++	if (atomic_read(&ar->dp.num_tx_pending) < ATH11K_TXQ_HIGH)
+++		return true;
+++
+++	WRITE_ONCE(ar->txq_blocked, true);
+++	smp_mb();
+++	if (atomic_read(&ar->dp.num_tx_pending) > ATH11K_TXQ_LOW)
+++		return false;
+++
+++	WRITE_ONCE(ar->txq_blocked, false);
+++	return true;
+++}
+++
+++static void ath11k_mac_txq_run(struct ath11k *ar, u8 ac)
+++{
+++	struct ieee80211_hw *hw = ar->hw;
+++	struct ieee80211_txq *txq;
+++
+++	lockdep_assert_held(&ar->txq_lock);
+++	if (!ar->txq_enabled ||
+++	    test_bit(ATH11K_FLAG_CRASH_FLUSH, &ar->ab->dev_flags) ||
+++	    !ath11k_mac_txq_can_dequeue(ar))
+++		return;
+++
+++	rcu_read_lock();
+++	ieee80211_txq_schedule_start(hw, ac);
+++	while (ath11k_mac_txq_can_dequeue(ar) &&
+++	       (txq = ieee80211_next_txq(hw, ac))) {
+++		struct ieee80211_tx_control control = { .sta = txq->sta };
+++		struct sk_buff *skb;
+++
+++		while (ath11k_mac_txq_can_dequeue(ar)) {
+++			skb = ieee80211_tx_dequeue(hw, txq);
+++			if (!skb)
+++				break;
+++			ath11k_mac_op_tx(hw, &control, skb);
+++		}
+++		ieee80211_return_txq(hw, txq, false);
+++	}
+++	ieee80211_txq_schedule_end(hw, ac);
+++	rcu_read_unlock();
+++}
+++
+++static void ath11k_mac_wake_tx_queue(struct ieee80211_hw *hw,
+++				    struct ieee80211_txq *txq)
+++{
+++	struct ath11k *ar = hw->priv;
+++
+++	if (!ath11k_mac_txq_limited(ar)) {
+++		ieee80211_handle_wake_tx_queue(hw, txq);
+++		return;
+++	}
+++
+++	spin_lock_bh(&ar->txq_lock);
+++	ath11k_mac_txq_run(ar, txq->ac);
+++	spin_unlock_bh(&ar->txq_lock);
+++}
+++
+++static void ath11k_mac_txq_resume(struct work_struct *work)
+++{
+++	struct ath11k *ar = container_of(work, struct ath11k, txq_resume_work);
+++	int i;
+++
+++	spin_lock_bh(&ar->txq_lock);
+++	if (ar->txq_enabled &&
+++	    atomic_read(&ar->dp.num_tx_pending) <= ATH11K_TXQ_LOW) {
+++		WRITE_ONCE(ar->txq_blocked, false);
+++		for (i = 0; i < IEEE80211_NUM_ACS && !ar->txq_blocked; i++) {
+++			u8 ac = ar->txq_resume_ac;
+++
+++			ar->txq_resume_ac = (ac + 1) % IEEE80211_NUM_ACS;
+++			ath11k_mac_txq_run(ar, ac);
+++		}
+++	}
+++	spin_unlock_bh(&ar->txq_lock);
+++}
+++
+++void ath11k_mac_txq_release(struct ath11k *ar)
+++{
+++	/* Paired with the barrier after marking blocked. Called after a
+++	 * fully ordered atomic decrement of num_tx_pending.
+++	 */
+++	if (!READ_ONCE(ar->txq_blocked) ||
+++	    atomic_read(&ar->dp.num_tx_pending) > ATH11K_TXQ_LOW)
+++		return;
+++
+++	spin_lock_bh(&ar->txq_lock);
+++	if (ar->txq_enabled && ar->txq_blocked &&
+++	    atomic_read(&ar->dp.num_tx_pending) <= ATH11K_TXQ_LOW)
+++		schedule_work(&ar->txq_resume_work);
+++	spin_unlock_bh(&ar->txq_lock);
+++}
+++
+++void ath11k_mac_txq_stop(struct ath11k *ar)
+++{
+++	spin_lock_bh(&ar->txq_lock);
+++	ar->txq_enabled = false;
+++	WRITE_ONCE(ar->txq_blocked, false);
+++	spin_unlock_bh(&ar->txq_lock);
+++	cancel_work_sync(&ar->txq_resume_work);
+++}
+++
++ void ath11k_mac_drain_tx(struct ath11k *ar)
++ {
++ 	/* make sure rcu-protected mac80211 tx path itself is drained */
++@@ -6729,6 +6847,10 @@ static int ath11k_mac_op_start(struct ieee80211_hw *hw)
++ 	rcu_assign_pointer(ab->pdevs_active[ar->pdev_idx],
++ 			   &ab->pdevs[ar->pdev_idx]);
++ 
+++	spin_lock_bh(&ar->txq_lock);
+++	ar->txq_enabled = true;
+++	spin_unlock_bh(&ar->txq_lock);
+++
++ 	return 0;
++ 
++ err:
++@@ -6745,6 +6867,7 @@ static void ath11k_mac_op_stop(struct ieee80211_hw *hw, bool suspend)
++ 	struct scan_chan_list_params *params;
++ 	int ret;
++ 
+++	ath11k_mac_txq_stop(ar);
++ 	ath11k_mac_drain_tx(ar);
++ 
++ 	mutex_lock(&ar->conf_mutex);
++@@ -10084,7 +10207,7 @@ static int ath11k_mac_op_sta_state(struct ieee80211_hw *hw,
++ 
++ static const struct ieee80211_ops ath11k_ops = {
++ 	.tx				= ath11k_mac_op_tx,
++-	.wake_tx_queue			= ieee80211_handle_wake_tx_queue,
+++	.wake_tx_queue			= ath11k_mac_wake_tx_queue,
++ 	.start                          = ath11k_mac_op_start,
++ 	.stop                           = ath11k_mac_op_stop,
++ 	.reconfig_complete              = ath11k_mac_op_reconfig_complete,
++@@ -10806,6 +10929,8 @@ int ath11k_mac_allocate(struct ath11k_base *ab)
++ 
++ 		pdev->ar = ar;
++ 		spin_lock_init(&ar->data_lock);
+++		spin_lock_init(&ar->txq_lock);
+++		INIT_WORK(&ar->txq_resume_work, ath11k_mac_txq_resume);
++ 		INIT_LIST_HEAD(&ar->arvifs);
++ 		INIT_LIST_HEAD(&ar->ppdu_stats_info);
++ 		mutex_init(&ar->conf_mutex);
++@@ -10858,6 +10983,7 @@ void ath11k_mac_destroy(struct ath11k_base *ab)
++ 		if (!ar)
++ 			continue;
++ 
+++		ath11k_mac_txq_stop(ar);
++ 		ath11k_fw_stats_free(&ar->fw_stats);
++ 		ieee80211_free_hw(ar->hw);
++ 		pdev->ar = NULL;
++diff --git a/drivers/net/wireless/ath/ath11k/mac.h b/drivers/net/wireless/ath/ath11k/mac.h
++index 59f83c7..9ed1c29 100644
++--- a/drivers/net/wireless/ath/ath11k/mac.h
+++++ b/drivers/net/wireless/ath/ath11k/mac.h
++@@ -161,6 +161,8 @@ struct ath11k *ath11k_mac_get_ar_by_vdev_id(struct ath11k_base *ab, u32 vdev_id)
++ struct ath11k *ath11k_mac_get_ar_by_pdev_id(struct ath11k_base *ab, u32 pdev_id);
++ 
++ void ath11k_mac_drain_tx(struct ath11k *ar);
+++void ath11k_mac_txq_release(struct ath11k *ar);
+++void ath11k_mac_txq_stop(struct ath11k *ar);
++ void ath11k_mac_peer_cleanup_all(struct ath11k *ar);
++ int ath11k_mac_tx_mgmt_pending_free(int buf_id, void *skb, void *ctx);
++ u8 ath11k_mac_bw_to_mac80211_bw(u8 bw);
