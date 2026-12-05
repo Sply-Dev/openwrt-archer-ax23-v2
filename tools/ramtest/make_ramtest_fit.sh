@@ -9,8 +9,9 @@
 set -eu
 TREE=$(realpath "$1"); IN=$2; OUT=$3
 export PATH="$TREE/staging_dir/host/bin:$PATH"
-DTC=$(find "$TREE/build_dir" -path '*linux-6.18.55/scripts/dtc/dtc' -type f | head -1)
+DTC=$(find "$TREE/build_dir" -path '*linux-*/scripts/dtc/dtc' -type f | head -1)
 [ -x "$DTC" ] || { echo "kernel dtc not found (rebuild kernel first)"; exit 2; }
+KVER=$(basename "$(dirname "$(dirname "$(dirname "$DTC")")")")
 export PATH=$(dirname "$DTC"):$PATH
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 python3 -I - "$IN" "$W" <<'PY'
@@ -63,7 +64,7 @@ cat > $W/ramtest.its <<EOF
 	#address-cells = <1>;
 	images {
 		kernel-1 {
-			description = "ARM64 OpenWrt Linux-6.18.55";
+			description = "ARM64 OpenWrt Linux-${KVER#linux-}";
 			data = /incbin/("$W/kernel-1.bin");
 			type = "kernel"; arch = "arm64"; os = "linux"; compression = "lzma";
 			load = <0x41000000>; entry = <0x41000000>;

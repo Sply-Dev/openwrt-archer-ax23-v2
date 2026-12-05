@@ -32,8 +32,8 @@ for file in /sys/kernel/debug/ath11k/*/tx_resource_stats \
 	cat "$file"
 done
 
-if command -v ax23-nss-status >/dev/null 2>&1; then
-	ax23-nss-status
+if command -v nss-status >/dev/null 2>&1; then
+	nss-status
 fi
 
 for file in /sys/kernel/debug/ecm/ecm_nss_ipv4/accelerated_count \

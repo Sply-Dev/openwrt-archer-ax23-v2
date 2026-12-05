@@ -53,7 +53,8 @@ for c in IPQ5018 QCN6122; do
   if [ -f $f ]; then echo "$c $(sha256sum $f | cut -c1-16) $(wc -c < $f) bytes"; else fail "$c board-2.bin missing"; fi
 done
 [ -e /lib/firmware/ath11k/AX23-V2-BOARD-DATA-MISSING ] && fail "board-data-missing marker present"
-echo "expected: IPQ5018 7801c9071b31f18f, QCN6122 bc8a8969d54e2544"
+[ -n "${EXPECTED_IPQ5018_SHA:-}" ] && echo "expected IPQ5018: $EXPECTED_IPQ5018_SHA"
+[ -n "${EXPECTED_QCN6122_SHA:-}" ] && echo "expected QCN6122: $EXPECTED_QCN6122_SHA"
 
 sec "per-unit caldata extracted from 0:ART by hotplug (RAM files)"
 for f in /lib/firmware/ath11k/IPQ5018/hw1.0/cal-ahb-*.bin /lib/firmware/ath11k/QCN6122/hw1.0/cal-ahb-*.bin; do
