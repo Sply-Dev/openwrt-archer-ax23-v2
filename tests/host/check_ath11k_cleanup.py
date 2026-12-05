@@ -40,7 +40,13 @@ struct ath11k_dp {
     struct dp_link_desc_bank link_desc_banks[DP_LINK_DESC_BANKS_MAX];
     struct dp_srng wbm_idle_ring;
     u32 tx_comp_ring_size, reo_cmd_cache_flush_count;
-    struct { int tcl_data_ring_id, tx_status_head, tx_status_tail; void *tx_status; } tx_ring[3];
+    struct {
+        int tcl_data_ring_id, tx_status_head, tx_status_tail;
+        void *tx_status;
+        u32 tx_ids_used, tx_ids_peak, tx_idr_full, tx_idr_other;
+        int tx_dma_fail, tx_status_fifo_full, tx_invalid_release;
+        int tx_unknown_fw, tx_unknown_non_fw;
+    } tx_ring[3];
 };
 struct ath11k_base {
     void *dev;
@@ -52,6 +58,7 @@ struct ath11k_base {
 #define INIT_LIST_HEAD(p) ((void)0)
 #define spin_lock_init(p) ((void)0)
 #define idr_init(p) ((void)0)
+#define atomic_set(p, value) (*(p) = (value))
 #define ath11k_warn(...) ((void)0)
 #define ath11k_hal_tx_set_dscp_tid_map(...) ((void)0)
 static int allocations, outstanding, fail_at, fail_link, idle, common;
