@@ -223,7 +223,11 @@ start_service() {
 
 	topology="$(uci -q get nss.general.topology)"
 	if [ "$topology" = "dsa" ]; then
-		switch_to_8021q
+		if ! switch_to_8021q; then
+			logger -p user.err -t nss "DSA tagger setup failed; refusing NSS takeover"
+			wifi_load 0
+			return 1
+		fi
 	elif ! switch_to_trunk; then
 		logger -p user.err -t nss "switch setup failed; refusing NSS takeover"
 		wifi_load 0
