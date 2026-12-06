@@ -42,6 +42,8 @@ Confirmed by disassembling `do_bootipq` in the router's `appsbl.bin`: if the act
 ### 2.4 Real `ath11k` RAM footprint on 256 MiB
 `ath11k_ahb` allocates DMA rings and pre-posts RX SKBs during kernel probe, even when Wi-Fi is `disabled='1'` in UCI. With our low-memory patches (`fw_mem_mode=2`, `DP_TX_COMP_RING_SIZE_LOWMEM=4096`), `+7 MiB` safe reserved-memory reclaim, and `vm.min_free_kbytes=8192`, physical hardware stays at 62-65 MiB available RAM in steady state with both Wi-Fi 6 radios, LuCI, and SSH active (verified in a 19.5-hour burn-in with 0 OOM kills and 0 leaks).
 
+> Note: For up-to-date side-by-side RAM figures across `v0.7-4` + PR #7 (Mixed-Control, ~65-70 MiB), the wired-only `v0.8-beta` NSS pre-release (~40 MiB), and stock TP-Link `v1.1.2` (~70 MiB on QSDK 11.4), see the [tested versions comparison table in `README.md`](../README.md#tested-versions-ram-and-throughput-comparison).
+
 ## 3. Boot watchdog (included since `v0.6`)
 
 All dev pre-releases from `v0.6` onward already include and enable the userspace boot watchdog by default. No manual setup is required.

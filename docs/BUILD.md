@@ -183,19 +183,19 @@ Read [`TESTING.md`](TESTING.md) and [`RFC.md`](RFC.md) before flashing to NAND.
 - `CONFIG_SERIAL_AMBA_PL011` / `_CONSOLE` were enabled in `target/linux/qualcommax/config-6.18` specifically to allow booting the initramfs image under QEMU's `virt` machine for userspace-level smoke testing. **This does not exercise the IPQ5018 SoC, RTL8367 switch, NAND, or either radio.** A QEMU boot only demonstrates that the initramfs userspace itself is not broken. See `TESTING.md`.
 - Wi-Fi compatibility was deliberately outside early testing scope (v0.1 through v0.5). While caldata offsets (0x1000 for IPQ5018 and 0x26800 for QCN6122 in `0:ART`) were confirmed bit-for-bit against hardware dumps, earlier builds lacked `board-2.bin` packages and low-memory `ath11k` ring sizing. See the `v0.6-wifi-integration` section below and `docs/KNOWN-ISSUES.md`, Section 2.
 
-## 6. UNIPHY preconfig (`0006`), Wi-Fi / Q6 recovery (`0007`-`0017`), and `v0.7` tuning / A/B `sysupgrade` / LED & PAUSE fixes (`0019`-`0025`)
+## 6. UNIPHY preconfig (`0006`), Wi-Fi / Q6 recovery (`0007`-`0017`), and `v0.7` tuning / A/B `sysupgrade` / LED, PAUSE & TX fixes (`0019`-`0027`)
 
-After applying patches `0001` through `0004` and adding the device definition snippet to `target/linux/qualcommax/image/ipq50xx.mk` (Section 2), apply patches `0006` through `0025` at the OpenWrt source root (or run `tools/prepare-openwrt.sh` to apply the full set in one step):
+After applying patches `0001` through `0004` and adding the device definition snippet to `target/linux/qualcommax/image/ipq50xx.mk` (Section 2), apply patches `0006` through `0027` at the OpenWrt source root (or run `tools/prepare-openwrt.sh` to apply the full set in one step):
 
 ```sh
 for p in /path/to/ax23v2-public/patches/000{6..9}-*.patch \
          /path/to/ax23v2-public/patches/001{0..9}-*.patch \
-         /path/to/ax23v2-public/patches/002{0..5}-*.patch; do
+         /path/to/ax23v2-public/patches/002{0..7}-*.patch; do
     git apply --check "$p" && git apply "$p"
 done
 ```
 
-What `0019`-`0025` add on top of `v0.6`:
+What `0019`-`0027` add on top of `v0.6`:
 - `0019`: `/etc/sysctl.d/99-ax23-vm.conf` (`vm.min_free_kbytes = 8192`) and `99-ax23-network-tuning` (`flow_offloading=1`, `packet_steering=2` when unset).
 - `0020`: strips unused USB, RTC, and ext4 packages from `DEVICE_PACKAGES` (`ipq50xx.mk`).
 - `0021`: adds `tplink,archer-ax23-v2` A/B `sysupgrade` support to `platform.sh` (`mercusys,mr80x-v2` pattern).
@@ -203,6 +203,8 @@ What `0019`-`0025` add on top of `v0.6`:
 - `0023`: adds event-driven 3-state `white:wan` / `amber:wan` WAN LED hotplug and `sysupgrade` migration.
 - `0024`: adds `0958a-net-stmmac-dwmac1000-keep-PAUSE-frames-out-of-the-receive-path.patch` (by Stanislaw Pal / `kuncy7`) so IEEE 802.3x PAUSE frames (`0x8808`) stay in MAC flow control.
 - `0025`: adds `kmod-ledtrig-network` to `DEVICE_PACKAGES` for kernel `lan(link)` tracking on `lan1`-`lan4` and migrates legacy `br-lan` LAN LED entries on `sysupgrade`.
+- `0026`: moves `atomic_inc(&ar->dp.num_tx_pending)` before TCL descriptor publication and debug `skb` access before DMA mapping in `ath11k/dp_tx.c` (`ath11k/966`).
+- `0027`: adds per-radio read-only `tx_resource_stats` debugfs counters (`ath11k/967`, enabled when `CONFIG_PACKAGE_MAC80211_DEBUGFS=y` selects `ATH11K_DEBUGFS`) separating IDR-full from other IDR errors and counting DMA/FIFO/release anomalies.
 
 ### Supplying local `board-2.bin` files for `ipq-wifi-tplink_archer-ax23-v2` (patch `0015`)
 
@@ -224,7 +226,23 @@ python3 /path/to/ax23v2-public/tests/host/check_ath11k_ring_alloc.py \
     build_dir/target-*/linux-qualcommax_ipq50xx/mac80211-*/backports-*/drivers/net/wireless/ath/ath11k/dp.c
 python3 /path/to/ax23v2-public/tests/host/check_ath11k_cleanup.py \
     build_dir/target-*/linux-qualcommax_ipq50xx/mac80211-*/backports-*/drivers/net/wireless/ath/ath11k/dp.c
+python3 /path/to/ax23v2-public/tests/host/check_ax23_tx_resources.py \
+    build_dir/target-*/linux-qualcommax_ipq50xx/mac80211-*/backports-*/drivers/net/wireless/ath/ath11k/dp_tx.c
 python3 /path/to/ax23v2-public/tests/host/check_mpd_recovery.py \
     build_dir/target-*/linux-qualcommax_ipq50xx/linux-*/drivers/remoteproc/qcom_q6v5_mpd.c
 python3 -m unittest discover -s /path/to/ax23v2-public/tests/host -p 'test_*.py'
 ```
+
+See [`tests/host/README.md`](../tests/host/README.md) for the `--expect-publication-race` negative control on unpatched `dp_tx.c`.
+
+### Helper scripts (`tools/`)
+
+The repository includes build, diagnostic, and RAM-test helpers under `tools/`:
+
+- `tools/prepare-openwrt.sh`: applies the DTS, `777-*.patch`, `ipq50xx.mk` device block, and all `patches/00*.patch` files to a clean OpenWrt checkout at `98b1185d039344553aaf8270d0661cfad4f0a54d`.
+- `tools/ensure-build-git-trust.sh`: marks OpenWrt and feed checkouts as Git `safe.directory` inside isolated build containers.
+- `tools/ax23-snapshot.sh`: read-only router snapshot (UCI tuning state, `/proc/meminfo`, CPU/softirq/IRQ counters, and `nss-status` when present, without leaking MACs or SSIDs).
+- `tools/ax23-ab-client.py`: read-only Linux client runner for A/B `iperf3` throughput and ping latency measurements.
+- `tools/ramtest/make_ramtest_fit.sh`: derives a read-only RAM-test FIT from a built `initramfs-uImage.itb` (`kernel-1` kept byte-identical; `fdt-1` recompiled with `read-only;` on all 16 NAND partitions).
+- `tools/ramtest/validate_ramtest_fit.py`: offline verifier checking hashes, byte-identical `kernel-1`, and DTB structural diff on the generated RAM-test FIT.
+- `tools/ramtest/ax23-ramboot-check.sh`: read-only post-boot verification script for TFTP RAM boots (supports optional `EXPECTED_IPQ5018_SHA` and `EXPECTED_QCN6122_SHA` env vars for `board-2.bin` checks).

@@ -93,6 +93,12 @@ Direct shell inspection (`dmesg` and `iwconfig ath0 ath1`) on a physical Archer 
    - `ath1` (5 GHz, channel 149 / `5.745 GHz`, HE80 `1.201 Gb/s`): **`Tx-Power: 26 dBm`**, **`Noise level: -97 dBm (BDF averaged NF value in dBm)`**.
    - These figures provide the exact hardware baseline to verify that `v0.6-wifi-integration` (using the `0:ART`-derived `board-2.bin` files) does not hit the `13 dBm` fallback cap observed when uncalibrated zero-filled `bdwlan` templates are used with `WLAN.HK.2.7.0.1-01744`.
 
+### 2.4. High-rate 5 GHz TX `-ENOSPC` (`-28`) bursts and PR #7 instrumentation (`0026` / `0027`)
+
+- **Observed behavior (`[REPORTED]` / `[VERIFIED]`):** Raising `DP_TX_COMP_RING_SIZE_LOWMEM` from `2048` to `4096` (`patches/0008`) eliminated `-28` drops on local `iperf3` tests and 500 Mbps ISP lines, but forwarded 1 Gbps WAN -> 5 GHz bursts on Veraxis's AX21 v5 (`v0.7-4`, no TCP Small Queues pacing on forwarded traffic) still triggered `failed to transmit frame -28` spikes.
+- **Root-cause analysis and PR #7 additions (`[VERIFIED]` on host and AX23 v2 hardware):** See [`reports/AX23-ATH11K-TX-ENOSPC-ROOT-CAUSE.md`](../reports/AX23-ATH11K-TX-ENOSPC-ROOT-CAUSE.md). PR #7 merged two permanent patches into `main`: `patches/0026-ath11k-tx-publication.patch` (fixes TX pending-count ordering before TCL descriptor publication and debug `skb` access before DMA map) and `patches/0027-ath11k-tx-diagnostics.patch` (exposes per-radio `tx_resource_stats` in debugfs). On AX23 v2 (`Mixed-Control`, Slot 0), 5 GHz `iperf3 -R -P 4` hit `444 Mbps avg / 469 Mbps peak` with `0` retransmits, `tx_idr[0] peak=1496/4094`, and `full=0`.
+- **Remaining work (`[OPEN]` / `[PLANNED]`):** Capturing `tx_resource_stats` under 1 Gbps forwarded 5 GHz load to distinguish true IDR saturation from allocator/completion pressure, and porting `0026`/`0027` into the `v0.8` NSS line (planned future work; see [`ROADMAP.md`](../ROADMAP.md)).
+
 ## 3. MAC address origin and U-Boot ART error
 
 **Status:** `[RESOLVED]` by binary disassembly of vendor U-Boot (`appsbl.bin`),
@@ -193,7 +199,10 @@ Optional future work, not a blocker: formal multi-client throughput under load (
 `[OPEN]` The Archer AX23 v2 has 256MB of RAM. OpenWrt maintainers have
 expressed reluctance to accept devices with 256MB of RAM on modern WiFi 6 targets
 into the official tree without careful memory tuning (e.g. `ath11k-fw-memory-mode = 2`,
-omitting NSS reservations).
+omitting NSS reservations). Current measured headroom sits at ~65-70 MiB available on
+non-NSS `main` (`v0.7-4` + PR #7) and ~40 MiB available on the separate wired-only
+`v0.8-beta` NSS pre-release (for reference, stock TP-Link `v1.1.2` on QSDK 11.4 reports
+~70 MiB free under a different kernel/stack). See the [comparison table in `README.md`](../README.md#tested-versions-ram-and-throughput-comparison).
 
 ## 7. GPL source completeness: `qca-ssdk` kernel module
 

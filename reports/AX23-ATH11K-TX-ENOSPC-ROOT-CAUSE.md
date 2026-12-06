@@ -45,3 +45,10 @@ make -j8 package/kernel/mac80211/compile V=s
 The host checker compiles extracted IDR helpers with a bounded IDR substitute, covers four AC labels, separate radio rings, repeated exhaustion/recovery, noncapacity failure, invalid/delayed completion and unwind, and injects completion as soon as the source-derived publication event occurs. The baseline negative rejects the old order. This does not execute WBM, real DMA, NAPI scheduling, interface teardown or Q6 radio restarts. The unchanged cleanup and Q6 S1–S10 models cover their specified source invariants.
 
 The public Linux target build and candidate regular mac80211 package build both passed with the OpenWrt AArch64 Cortex-A53 musl toolchain, GCC 14.4.0. Both mac80211 and ath11k debugfs were enabled. The candidate built `ath11k.ko` and both ath11k APKs. Re-running on the final prepared source passed the candidate helper checks, the reverse-patch public negative control, ring allocation and cleanup, Q6 S1–S10 and all 38 Python tests. The cleanup model's mock ring now includes the diagnostic counters initialized by the real allocator. `ath11k.ko` from this build has SHA-256 `1ce09e81d57283a8720e0cc2bbe3a70388b4d3b5a5088f56b12ef0364352fc5c`. Hardware validation remains open.
+
+---
+
+## Status update (Dec 5, 2026)
+
+Hardware-validated on AX23 v2 (Mixed-Control build, v0.7-4 base + 0026/0027).
+See [`docs/TESTING.md`](../docs/TESTING.md) for full results (`tx_resource_stats`, `iperf3`, Fast.com).

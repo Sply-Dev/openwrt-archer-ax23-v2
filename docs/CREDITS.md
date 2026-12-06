@@ -34,14 +34,17 @@ authors, so that credit lands where it belongs.
 
 - **Giannis (John, GitHub: `john35413`, `fitsiosjohn@gmail.com`)** - independent
   engineering work in `john35413/openwrt-archer-ax23-v2-build`, PR #2 (ath11k
-  low-memory support and Q6 multi-PD recovery), and PR #4 (`ax23-radio`, DT-based
-  IRQ affinity, OF-alias Wi-Fi LED binding, `tools/prepare-openwrt.sh`, and host tests).
-  Patches `0007` through `0017`, `package/ax23-radio/`, and the host-model verification
-  scripts in `tests/host/` are carried in from that work (with the `wcss_pd_put_rpd()`
-  refcount fix folded into `0012` and `DP_TX_COMP_RING_SIZE_LOWMEM` raised to `4096`
-  in `0008`) and are **not this project's own work**; authorship stays with their
-  original author and the headers in the patch files and [`CONTRIBUTION-INVENTORY.md`](CONTRIBUTION-INVENTORY.md)
-  record it.
+  low-memory support and Q6 multi-PD recovery), PR #4 (`ax23-radio`, DT-based
+  IRQ affinity, OF-alias Wi-Fi LED binding, `tools/prepare-openwrt.sh`, and host tests),
+  and PR #7 (`patches/0026` TX publication ordering fix, `patches/0027` `tx_resource_stats`
+  diagnostics, `tests/host/check_ax23_tx_resources.py`,
+  `reports/AX23-ATH11K-TX-ENOSPC-ROOT-CAUSE.md`, and the `tools/` diagnostic and RAM-test
+  FIT scripts). Patches `0007` through `0017`, `0026`, `0027`, `package/ax23-radio/`,
+  and the host-model verification scripts in `tests/host/` are carried in from that work
+  (with the `wcss_pd_put_rpd()` refcount fix folded into `0012` and
+  `DP_TX_COMP_RING_SIZE_LOWMEM` raised to `4096` in `0008`) and are **not this project's
+  own work**; authorship stays with their original author and the headers in the patch
+  files and [`CONTRIBUTION-INVENTORY.md`](CONTRIBUTION-INVENTORY.md) record it.
 - **Stanislaw Pal (`kuncy7`, `kuncy7@gmail.com`)** - author of
   `0958a-net-stmmac-dwmac1000-keep-PAUSE-frames-out-of-the-receive-path.patch`
   (carried in as `patches/0024-qualcommax-stmmac-keep-pause-frames-out-of-rx-path.patch`
