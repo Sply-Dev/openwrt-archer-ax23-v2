@@ -12,7 +12,7 @@ new file mode 100755
 index 0000000000..6c6c51f220
 --- /dev/null
 +++ b/target/linux/qualcommax/ipq50xx/base-files/etc/uci-defaults/98z-ax23-v08-nss-defaults
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,17 @@
 +#!/bin/sh
 +
 +[ "$(board_name)" = "tplink,archer-ax23-v2" ] || exit 0
@@ -20,11 +20,13 @@ index 0000000000..6c6c51f220
 +# v0.8-beta (wired-only NSS auto-boot):
 +# Enable wired NSS/ECM on boot while keeping Wi-Fi on the host ath11k datapath
 +# (ATH11K_NSS is disabled in v0.8; Wi-Fi offload is planned for v0.8.1).
-+if [ -x /etc/init.d/nss ]; then
++nss_init="${AX23_NSS_INIT:-/etc/init.d/nss}"
++if [ -x "$nss_init" ]; then
 +	uci -q set nss.general.wifi_offload='0'
-+	uci -q set nss.general.enabled='1'
++	# A retained explicit 0 is the user's host-mode rollback choice.
++	[ -n "$(uci -q get nss.general.enabled)" ] || uci -q set nss.general.enabled='1'
 +	uci -q commit nss
-+	/etc/init.d/nss enable
++	[ "$(uci -q get nss.general.enabled)" != '0' ] && "$nss_init" enable
 +fi
 +
 +exit 0
