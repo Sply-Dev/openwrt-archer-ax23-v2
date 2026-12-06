@@ -1,0 +1,172 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Runtime integration for Qualcomm NSS offloading on the qca_edma/qca_ppe
+# (EDMA-rework) driver stack.
+
+include $(TOPDIR)/rules.mk
+
+PKG_NAME:=nss-tools
+PKG_RELEASE:=23
+
+include $(INCLUDE_DIR)/package.mk
+
+define Package/nss-tools
+  SECTION:=net
+  CATEGORY:=Network
+  TITLE:=NSS offload runtime tools (nss-up, nss-status)
+  # Needs kmod-qca-ppe-nss, broken since main moved qca_edma to the
+  # in-band QCA tag; see there.
+  DEPENDS:=@BROKEN @(TARGET_qualcommax_ipq807x||TARGET_qualcommax_ipq60xx) \
+	+TARGET_qualcommax_ipq807x:kmod-qca-ppe-nss \
+	+TARGET_qualcommax_ipq60xx:kmod-qca-ppe-nss \
+	+kmod-qca-nss-drv \
+	+kmod-qca-nss-ecm +kmod-qca-nss-drv-pppoe +kmod-qca-nss-drv-bridge-mgr \
+	+kmod-qca-nss-drv-qdisc +kmod-qca-nss-drv-igs \
+	+sqm-scripts-nss +ethtool +ip-bridge
+  PKGARCH:=all
+endef
+
+define Package/nss-tools/description
+ Brings the opt-in NSS data plane up in the required order at boot (the
+ 'nss' service running /usr/sbin/nss-up: firmware arm, bridge/multicast/
+ ECM/PPPoE managers, Wi-Fi offload flip, SQM), reports its health via
+ /usr/sbin/nss-status (-j for JSON) and captures EDMA/PPE registers with
+ edma-dump (needs a devmem-enabled busybox). nss-wedge-watch dumps the
+ firmware, fabric and MAC state behind a port that has stopped
+ transmitting - '-1' for a one-shot capture on a box that is wedged now,
+ or run it detached to catch the next one; nss-ppe-diff baselines the
+ PPE's configuration registers at bring-up and says which of them stopped
+ holding the value we wrote. Nothing autoloads: disable
+ with "uci set nss.general.enabled='0'" to stay on the plain host stack.
+ Pulls in the complete NSS runtime package set.
+endef
+
+define Package/nss-tools-dwmac
+  SECTION:=net
+  CATEGORY:=Network
+  TITLE:=NSS offload runtime for ipq50xx (qca-dwmac-nss glue)
+  # The ipq50xx kernel modules are conditional although the package itself
+  # is ipq50xx-only: nss-tools and this package share one source package,
+  # and the build dependencies of a source package are the union of its
+  # packages' dependencies. Unconditional, they made an IPQ807x image that
+  # selects nss-tools compile the ipq50xx glue as well, which cannot link
+  # there.
+  DEPENDS:=@(TARGET_qualcommax_ipq50xx) \
+	+TARGET_qualcommax_ipq50xx:kmod-qca-dwmac-nss +kmod-qca-nss-drv \
+	+kmod-qca-nss-ecm +kmod-qca-nss-drv-vlan-mgr \
+	+TARGET_qualcommax_ipq50xx:kmod-qca8337-nss \
+	+TARGET_qualcommax_ipq50xx:kmod-rtl8367s-nss \
+	+TARGET_qualcommax_ipq50xx:kmod-qca-dsa-nss +ip-full
+  CONFLICTS:=nss-tools
+  PKGARCH:=all
+endef
+
+define Package/nss-tools-dwmac/description
+ The ipq50xx flavour of the NSS bring-up: the port model here is the
+ reverse of ipq807x (phys_if N = GMAC N, the netdev is the switch trunk),
+ so the DSA switch is rearmed as a plain VLAN fabric (qca8337-nss or
+ rtl8367s-nss, VTU from nss.general.vtu) and netifd runs the lan/wan VLANs on the eth0
+ trunk. The 'nss' service arms the wired firmware plane before netifd and
+ /usr/sbin/nss-dwmac-up layers ECM acceleration on top once the topology
+ exists. Wi-Fi runs on the NSS path by default (ath11k built with NSS
+ support; nss.general.wifi_offload=0 keeps it on the host). Disable with
+ "uci set nss.general.enabled='0'" to stay on the host stack with the
+ same topology.
+endef
+
+define Package/nssqos
+  SECTION:=net
+  CATEGORY:=Network
+  TITLE:=DSCP marking and NSS fast-lane prioritization
+  DEPENDS:=@(TARGET_qualcommax) +nftables-json
+  PKGARCH:=all
+endef
+
+define Package/nssqos/description
+ Renders /etc/config/nssqos into a standalone nftables table that
+ DSCP-marks matching connections and steers them into the strict-priority
+ fast lane of the NSS SQM script (nss-edma.qos). Marking and steering
+ apply to NSS-accelerated flows in both directions.
+endef
+
+define Package/nssqos/conffiles
+/etc/config/nssqos
+endef
+
+define Package/luci-app-nssqos
+  SECTION:=luci
+  CATEGORY:=LuCI
+  SUBMENU:=3. Applications
+  TITLE:=LuCI editor for NSS QoS marking rules
+  DEPENDS:=+nssqos +luci-base
+  PKGARCH:=all
+endef
+
+define Package/luci-app-nssqos/description
+ Network -> QoS Marking (NSS): edit the DSCP marking and fast-lane
+ prioritization rules of /etc/config/nssqos.
+endef
+
+define Build/Compile
+endef
+
+define Package/nss-tools/install
+	$(INSTALL_DIR) $(1)/usr/sbin
+	$(INSTALL_BIN) ./files/nss-up $(1)/usr/sbin/nss-up
+	$(INSTALL_BIN) ./files/nss-status $(1)/usr/sbin/nss-status
+	$(INSTALL_BIN) ./files/edma-dump $(1)/usr/sbin/edma-dump
+	$(INSTALL_BIN) ./files/nss-wedge-watch $(1)/usr/sbin/nss-wedge-watch
+	$(INSTALL_BIN) ./files/nss-ppe-diff $(1)/usr/sbin/nss-ppe-diff
+	$(INSTALL_DIR) $(1)/etc/init.d
+	$(INSTALL_BIN) ./files/nss.init $(1)/etc/init.d/nss
+	$(INSTALL_DIR) $(1)/lib/nss
+	$(INSTALL_DATA) ./files/functions.sh $(1)/lib/nss/functions.sh
+	$(INSTALL_DIR) $(1)/etc/sysctl.d
+	$(INSTALL_DATA) ./files/nss.sysctl $(1)/etc/sysctl.d/12-nss-networking.conf
+	$(INSTALL_DIR) $(1)/etc/uci-defaults
+	$(INSTALL_DATA) ./files/nss-offload.defaults $(1)/etc/uci-defaults/98-nss-offload
+	$(INSTALL_DIR) $(1)/lib/upgrade/keep.d
+	$(INSTALL_DATA) ./files/nss-tools.keep $(1)/lib/upgrade/keep.d/nss-tools
+endef
+
+define Package/nss-tools-dwmac/install
+	$(INSTALL_DIR) $(1)/usr/sbin
+	$(INSTALL_BIN) ./files/nss-dwmac-up $(1)/usr/sbin/nss-dwmac-up
+	$(INSTALL_BIN) ./files/nss-irq-affinity $(1)/usr/sbin/nss-irq-affinity
+	$(INSTALL_BIN) ./files/nss-dwmac-probe $(1)/usr/sbin/nss-dwmac-probe
+	$(INSTALL_BIN) ./files/nss-status $(1)/usr/sbin/nss-status
+	$(INSTALL_DIR) $(1)/etc/init.d
+	$(INSTALL_BIN) ./files/nss-dwmac.init $(1)/etc/init.d/nss
+	$(INSTALL_DIR) $(1)/lib/nss
+	$(INSTALL_DATA) ./files/functions.sh $(1)/lib/nss/functions.sh
+	$(INSTALL_DIR) $(1)/etc/sysctl.d
+	$(INSTALL_DATA) ./files/nss.sysctl $(1)/etc/sysctl.d/12-nss-networking.conf
+	$(INSTALL_DIR) $(1)/etc/uci-defaults
+	$(INSTALL_DATA) ./files/nss-offload.defaults $(1)/etc/uci-defaults/98-nss-offload
+	$(INSTALL_DATA) ./files/nss-dwmac.defaults $(1)/etc/uci-defaults/99-nss-topology
+endef
+
+define Package/nssqos/install
+	$(INSTALL_DIR) $(1)/etc/init.d
+	$(INSTALL_BIN) ./files/nssqos.init $(1)/etc/init.d/nssqos
+	$(INSTALL_DIR) $(1)/etc/config
+	$(INSTALL_CONF) ./files/nssqos.config $(1)/etc/config/nssqos
+	$(INSTALL_DIR) $(1)/usr/sbin
+	$(INSTALL_BIN) ./files/nssqos-conns $(1)/usr/sbin/nssqos-conns
+	$(INSTALL_BIN) ./files/nssqos-resolve $(1)/usr/sbin/nssqos-resolve
+endef
+
+define Package/luci-app-nssqos/install
+	$(INSTALL_DIR) $(1)/www/luci-static/resources/view/nss
+	$(INSTALL_DATA) ./files/luci-nss-qos.js $(1)/www/luci-static/resources/view/nss/qos.js
+	$(INSTALL_DATA) ./files/luci-nss-connections.js $(1)/www/luci-static/resources/view/nss/connections.js
+	$(INSTALL_DIR) $(1)/usr/share/luci/menu.d
+	$(INSTALL_DATA) ./files/luci-app-nssqos.menu.json $(1)/usr/share/luci/menu.d/luci-app-nssqos.json
+	$(INSTALL_DIR) $(1)/usr/share/rpcd/acl.d
+	$(INSTALL_DATA) ./files/luci-app-nssqos.acl.json $(1)/usr/share/rpcd/acl.d/luci-app-nssqos.json
+endef
+
+$(eval $(call BuildPackage,nss-tools))
+$(eval $(call BuildPackage,nss-tools-dwmac))
+$(eval $(call BuildPackage,nssqos))
+$(eval $(call BuildPackage,luci-app-nssqos))

@@ -183,19 +183,19 @@ Read [`TESTING.md`](TESTING.md) and [`RFC.md`](RFC.md) before flashing to NAND.
 - `CONFIG_SERIAL_AMBA_PL011` / `_CONSOLE` were enabled in `target/linux/qualcommax/config-6.18` specifically to allow booting the initramfs image under QEMU's `virt` machine for userspace-level smoke testing. **This does not exercise the IPQ5018 SoC, RTL8367 switch, NAND, or either radio.** A QEMU boot only demonstrates that the initramfs userspace itself is not broken. See `TESTING.md`.
 - Wi-Fi compatibility was deliberately outside early testing scope (v0.1 through v0.5). While caldata offsets (0x1000 for IPQ5018 and 0x26800 for QCN6122 in `0:ART`) were confirmed bit-for-bit against hardware dumps, earlier builds lacked `board-2.bin` packages and low-memory `ath11k` ring sizing. See the `v0.6-wifi-integration` section below and `docs/KNOWN-ISSUES.md`, Section 2.
 
-## 6. UNIPHY preconfig (`0006`), Wi-Fi / Q6 recovery (`0007`-`0017`), and `v0.7` tuning / A/B `sysupgrade` / LED, PAUSE & TX fixes (`0019`-`0027`)
+## 6. UNIPHY preconfig (`0006`), Wi-Fi / Q6 recovery (`0007`-`0017`), and `v0.7`/`v0.8` tuning, A/B `sysupgrade`, LED, PAUSE, TX & NSS fixes (`0019`-`0028`)
 
-After applying patches `0001` through `0004` and adding the device definition snippet to `target/linux/qualcommax/image/ipq50xx.mk` (Section 2), apply patches `0006` through `0027` at the OpenWrt source root (or run `tools/prepare-openwrt.sh` to apply the full set in one step):
+After applying patches `0001` through `0004` and adding the device definition snippet to `target/linux/qualcommax/image/ipq50xx.mk` (Section 2), apply patches `0006` through `0028` at the OpenWrt source root (or run `tools/prepare-openwrt.sh` to apply the full set in one step):
 
 ```sh
 for p in /path/to/ax23v2-public/patches/000{6..9}-*.patch \
          /path/to/ax23v2-public/patches/001{0..9}-*.patch \
-         /path/to/ax23v2-public/patches/002{0..7}-*.patch; do
+         /path/to/ax23v2-public/patches/002{0..8}-*.patch; do
     git apply --check "$p" && git apply "$p"
 done
 ```
 
-What `0019`-`0027` add on top of `v0.6`:
+What `0019`-`0028` add on top of `v0.6`:
 - `0019`: `/etc/sysctl.d/99-ax23-vm.conf` (`vm.min_free_kbytes = 8192`) and `99-ax23-network-tuning` (`flow_offloading=1`, `packet_steering=2` when unset).
 - `0020`: strips unused USB, RTC, and ext4 packages from `DEVICE_PACKAGES` (`ipq50xx.mk`).
 - `0021`: adds `tplink,archer-ax23-v2` A/B `sysupgrade` support to `platform.sh` (`mercusys,mr80x-v2` pattern).
@@ -204,7 +204,14 @@ What `0019`-`0027` add on top of `v0.6`:
 - `0024`: adds `0958a-net-stmmac-dwmac1000-keep-PAUSE-frames-out-of-the-receive-path.patch` (by Stanislaw Pal / `kuncy7`) so IEEE 802.3x PAUSE frames (`0x8808`) stay in MAC flow control.
 - `0025`: adds `kmod-ledtrig-network` to `DEVICE_PACKAGES` for kernel `lan(link)` tracking on `lan1`-`lan4` and migrates legacy `br-lan` LAN LED entries on `sysupgrade`.
 - `0026`: moves `atomic_inc(&ar->dp.num_tx_pending)` before TCL descriptor publication and debug `skb` access before DMA mapping in `ath11k/dp_tx.c` (`ath11k/966`).
-- `0027`: adds per-radio read-only `tx_resource_stats` debugfs counters (`ath11k/967`, enabled when `CONFIG_PACKAGE_MAC80211_DEBUGFS=y` selects `ATH11K_DEBUGFS`) separating IDR-full from other IDR errors and counting DMA/FIFO/release anomalies.
+- `0027`: adds per-radio read-only `tx_resource_stats` debugfs counters (`/sys/kernel/debug/ath11k/*/tx_resource_stats`, `ath11k/966a`, enabled when `CONFIG_PACKAGE_MAC80211_DEBUGFS=y` selects `ATH11K_DEBUGFS`) separating IDR-full from other IDR errors and counting DMA/FIFO/release anomalies.
+- `0028` (`v0.8-1-beta` branch): adds wired NSS kernel config flags (`CONFIG_NF_CONNTRACK_DSCPREMARK_EXT=y`, `CONFIG_NET_DSA_TAG_RTL8365MB_8021Q=y`, `CONFIG_PANIC_TIMEOUT=1`), `98z-ax23-v08-nss-defaults` (`wifi_offload='0'`, `enabled='1'`), and NSS-aware `99-ax23-network-tuning`.
+
+### Wired NSS feed and local firmware (`v0.8-1-beta` branch)
+
+`tools/prepare-openwrt.sh` automatically copies the 28 wired NSS kernel patches (`target/linux/generic/pending-6.18/` and `target/linux/qualcommax/patches-6.18/`), `ipq5018-nss.dtsi`, the 4 helper files under `target/linux/qualcommax/files/`, and the open-source in-tree packages (`qca-dsa-nss`, `qca-dwmac-nss`, `nss-tools`, `luci-app-nss`) onto `98b1185d03`.
+
+To build the wired NSS kmods and firmware package, add the pinned `kuncy7/nss-packages` feed (`dfbcb50228166ce3d4a4b30ca9716ee48c5f97ab`) to `feeds.conf`, update/install the `nss` feed, and supply `NSS.FW.12.2-156-MP.R` locally (`CONFIG_NSS_FIRMWARE_VERSION_12_2=y`, `CONFIG_NSS_MEM_PROFILE_LOW=y`, `CONFIG_PACKAGE_luci-app-nss=y`, `CONFIG_PACKAGE_MAC80211_DEBUGFS=y`, all `ATH11K_NSS`/`WIFIOFFLOAD` options off). Proprietary NSS firmware binaries are not stored in this repository.
 
 ### Supplying local `board-2.bin` files for `ipq-wifi-tplink_archer-ax23-v2` (patch `0015`)
 

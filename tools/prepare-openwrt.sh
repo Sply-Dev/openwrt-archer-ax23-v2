@@ -6,8 +6,14 @@ core=$(realpath "$2")
 cd "$core"
 test "$(git rev-parse HEAD)" = 98b1185d039344553aaf8270d0661cfad4f0a54d
 test -z "$(git status --porcelain --untracked-files=normal)"
-cp "$port"/target/linux/qualcommax/dts/ipq5018-archer-ax23-v2.dts target/linux/qualcommax/dts/
-cp "$port"/target/linux/generic/pending-6.18/777-*.patch target/linux/generic/pending-6.18/
+cp "$port"/target/linux/qualcommax/dts/*.dts* target/linux/qualcommax/dts/
+cp "$port"/target/linux/generic/pending-6.18/*.patch target/linux/generic/pending-6.18/
+if [[ -d "$port/target/linux/qualcommax/patches-6.18" ]]; then
+	cp "$port"/target/linux/qualcommax/patches-6.18/*.patch target/linux/qualcommax/patches-6.18/
+fi
+if [[ -d "$port/target/linux/qualcommax/files" ]]; then
+	cp -R "$port"/target/linux/qualcommax/files/. target/linux/qualcommax/files/
+fi
 python3 - "$port" <<'PY'
 from pathlib import Path
 import sys
@@ -29,3 +35,9 @@ done
 if [[ -d "$port/package/ax23-radio" ]]; then
 	cp -R "$port/package/ax23-radio" package/
 fi
+for pkg in package/kernel/qca-dsa-nss package/kernel/qca-dwmac-nss package/nss; do
+	if [[ -d "$port/$pkg" ]]; then
+		mkdir -p "$(dirname "$pkg")"
+		cp -R "$port/$pkg" "$(dirname "$pkg")/"
+	fi
+done

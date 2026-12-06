@@ -47,9 +47,12 @@ authors, so that credit lands where it belongs.
   files and [`CONTRIBUTION-INVENTORY.md`](CONTRIBUTION-INVENTORY.md) record it.
 - **Stanislaw Pal (`kuncy7`, `kuncy7@gmail.com`)** - author of
   `0958a-net-stmmac-dwmac1000-keep-PAUSE-frames-out-of-the-receive-path.patch`
-  (carried in as `patches/0024-qualcommax-stmmac-keep-pause-frames-out-of-rx-path.patch`
-  from `kuncy7/openwrt-nss-edma` commit `13b4ecfd`), keeping IEEE 802.3x PAUSE frames
-  (`0x8808`) out of the DSA receive path.
+  (carried in as `patches/0024-qualcommax-stmmac-keep-pause-frames-out-of-rx-path.patch`)
+  and the IPQ5018 Linux 6.18 wired NSS stack carried on the `v0.8-1-beta` branch from
+  `kuncy7/openwrt-nss-edma` (`13b4ecfd`) and `kuncy7/nss-packages` (`dfbcb502`): the 28
+  wired NSS/DSA/stmmac/ECM kernel patches, `ipq5018-nss.dtsi`, `target/linux/qualcommax/files/`
+  helpers, `qca-dsa-nss`, `qca-dwmac-nss`, `nss-tools`, and `luci-app-nss`. All original
+  patch headers and authorship are preserved verbatim.
 - **Mieczyslaw Nalewaj (`mietekn`, `namiltd@yahoo.com`)** - author of the ten
   `rtl8365mb` patches (`777-01` through `777-10`) and OpenWrt's `kmod-ledtrig-network`
   module, and suggested using `ledtrig-network` (`lan(link)`) for the AX23 v2 Ethernet

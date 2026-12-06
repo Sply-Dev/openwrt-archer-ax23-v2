@@ -60,6 +60,7 @@
 
 #include "ipq5018.dtsi"
 #include "ipq5018-ess.dtsi"
+#include "ipq5018-nss.dtsi"
 #include "ipq5018-qcn6122.dtsi"
 
 #include <dt-bindings/gpio/gpio.h>
@@ -162,6 +163,17 @@
 &xo_board_clk {
 	clock-div = <4>;
 	clock-mult = <1>;
+};
+
+/* 256 MB board: match stock running.dtb 8 MiB NSS reserved-memory window. */
+&nss_region {
+	reg = <0x0 0x40000000 0x0 0x800000>;
+};
+
+/* Wired-only v0.8: do not register unused Wi-Fi offload handlers in nss-drv. */
+&nss0 {
+	/delete-property/ qcom,wlanredirect-enabled;
+	/delete-property/ qcom,wlan-dataplane-offload-enabled;
 };
 
 &crypto { status = "okay"; };
