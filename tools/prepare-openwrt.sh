@@ -35,7 +35,7 @@ done
 if [[ -d "$port/package/ax23-radio" ]]; then
 	cp -R "$port/package/ax23-radio" package/
 fi
-for pkg in package/kernel/qca-dsa-nss package/kernel/qca-dwmac-nss package/nss; do
+for pkg in package/kernel/qca-dsa-nss package/kernel/qca-dwmac-nss package/kernel/qca8337-nss package/kernel/rtl8367s-nss package/nss; do
 	if [[ -d "$port/$pkg" ]]; then
 		mkdir -p "$(dirname "$pkg")"
 		cp -R "$port/$pkg" "$(dirname "$pkg")/"

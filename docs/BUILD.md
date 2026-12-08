@@ -209,7 +209,7 @@ What `0019`-`0028` add on top of `v0.6`:
 
 ### Wired NSS feed and local firmware (`v0.8-1-beta` branch)
 
-`tools/prepare-openwrt.sh` automatically copies the 28 wired NSS kernel patches (`target/linux/generic/pending-6.18/` and `target/linux/qualcommax/patches-6.18/`), `ipq5018-nss.dtsi`, the 4 helper files under `target/linux/qualcommax/files/`, and the open-source in-tree packages (`qca-dsa-nss`, `qca-dwmac-nss`, `nss-tools`, `luci-app-nss`) onto `98b1185d03`.
+`tools/prepare-openwrt.sh` automatically copies the 28 wired NSS kernel patches (`target/linux/generic/pending-6.18/` and `target/linux/qualcommax/patches-6.18/`), `ipq5018-nss.dtsi`, the 4 helper files under `target/linux/qualcommax/files/`, and the open-source in-tree packages (`qca-dsa-nss`, `qca-dwmac-nss`, `qca8337-nss`, `rtl8367s-nss`, `nss-tools`, `luci-app-nss`) onto `98b1185d03`.
 
 To build the wired NSS kmods and firmware package, add the pinned `kuncy7/nss-packages` feed (`dfbcb50228166ce3d4a4b30ca9716ee48c5f97ab`) to `feeds.conf`, update/install the `nss` feed, and supply `NSS.FW.12.2-156-MP.R` locally (`CONFIG_NSS_FIRMWARE_VERSION_12_2=y`, `CONFIG_NSS_MEM_PROFILE_LOW=y`, `CONFIG_PACKAGE_luci-app-nss=y`, `CONFIG_PACKAGE_MAC80211_DEBUGFS=y`, all `ATH11K_NSS`/`WIFIOFFLOAD` options off). Proprietary NSS firmware binaries are not stored in this repository.
 

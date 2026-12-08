@@ -51,7 +51,7 @@ authors, so that credit lands where it belongs.
   and the IPQ5018 Linux 6.18 wired NSS stack carried on the `v0.8-1-beta` branch from
   `kuncy7/openwrt-nss-edma` (`13b4ecfd`) and `kuncy7/nss-packages` (`dfbcb502`): the 28
   wired NSS/DSA/stmmac/ECM kernel patches, `ipq5018-nss.dtsi`, `target/linux/qualcommax/files/`
-  helpers, `qca-dsa-nss`, `qca-dwmac-nss`, `nss-tools`, and `luci-app-nss`. All original
+  helpers, `qca-dsa-nss`, `qca-dwmac-nss`, `qca8337-nss`, `rtl8367s-nss`, `nss-tools`, and `luci-app-nss`. All original
   patch headers and authorship are preserved verbatim.
 - **Mieczyslaw Nalewaj (`mietekn`, `namiltd@yahoo.com`)** - author of the ten
   `rtl8365mb` patches (`777-01` through `777-10`) and OpenWrt's `kmod-ledtrig-network`
