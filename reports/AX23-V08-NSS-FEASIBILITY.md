@@ -1,5 +1,8 @@
 # Archer AX23 v2 v0.8 NSS feasibility
 
+> [!NOTE]
+> Historical pre-implementation feasibility study (authored by @john35413 during PR #4). Wired NSS has since been implemented and hardware-validated on the `nss` branch (v0.8-beta / v0.8-1-beta); see [`ROADMAP.md`](../ROADMAP.md) and [`docs/TESTING.md`](../docs/TESTING.md) for current results and v0.8.1 Wi-Fi offload progress.
+
 ## Decision
 
 A community IPQ5018 NSS implementation exists for Linux 6.18 and is a credible starting point for other boards. The checked sources do not substantiate an AX23 v2 port on the exact 6.18.55 tree or the reported persistent-NAND baseline. The v0.7 contribution contains no NSS imports or binaries. An NSS branch is justified after the source and host-side gates below establish an exact, maintainable port.

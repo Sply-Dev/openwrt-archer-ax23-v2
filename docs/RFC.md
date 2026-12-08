@@ -1,6 +1,6 @@
 # RFC: Safe Persistent NAND Flashing, A/B Boot Slots, Watchdog, and Recovery (TP-Link Archer AX23 v2 / AX21 v5)
 
-Status: Validated on physical hardware (`v0.6` through `v0.7-4`, OpenWrt Linux `6.18.55`)
+Status: Validated on physical hardware (v0.6 through v0.8-1-beta, OpenWrt Linux 6.18.55)
 
 Target hardware: TP-Link Archer AX23 v2 (Qualcomm IPQ5018 + QCN6122, 256 MiB RAM, 128 MiB SPI-NAND, Realtek `RTL8367S` family C `0x6367` or `RTL8367S-VB` family D `0x6642` over 2.5G HSGMII).
 
@@ -42,7 +42,7 @@ Confirmed by disassembling `do_bootipq` in the router's `appsbl.bin`: if the act
 ### 2.4 Real `ath11k` RAM footprint on 256 MiB
 `ath11k_ahb` allocates DMA rings and pre-posts RX SKBs during kernel probe, even when Wi-Fi is `disabled='1'` in UCI. With our low-memory patches (`fw_mem_mode=2`, `DP_TX_COMP_RING_SIZE_LOWMEM=4096`), `+7 MiB` safe reserved-memory reclaim, and `vm.min_free_kbytes=8192`, physical hardware stays at 62-65 MiB available RAM in steady state with both Wi-Fi 6 radios, LuCI, and SSH active (verified in a 19.5-hour burn-in with 0 OOM kills and 0 leaks).
 
-> Note: For up-to-date side-by-side RAM figures across `v0.7-4` + PR #7 (Mixed-Control, ~65-70 MiB), the wired-only `v0.8-beta` NSS pre-release (~40 MiB), and stock TP-Link `v1.1.2` (~70 MiB on QSDK 11.4), see the [tested versions comparison table in `README.md`](../README.md#tested-versions-ram-and-throughput-comparison).
+> Note: For up-to-date side-by-side RAM figures across v0.7-4 + PR #7 (Mixed-Control, ~65-70 MiB), the wired-only `nss` branch (v0.8-beta / v0.8-1-beta, ~40-48 MiB available, still comfortably above the watchdog's 25 MiB threshold), and stock TP-Link v1.1.2 (~70 MiB on QSDK 11.4), see the [tested versions comparison table in `README.md`](../README.md#tested-versions-ram-and-throughput-comparison).
 
 ## 3. Boot watchdog (included since `v0.6`)
 

@@ -7,10 +7,10 @@ are the same as elsewhere in this repository.
 
 ## Base and references
 
-The DTS is built on `ipq5018.dtsi` + `ipq5018-ess.dtsi` + `ipq5018-qcn6122.dtsi`,
-following the subtarget base used by devices already supported upstream on the same SoC.
-(Note: `ipq5018-nss.dtsi` is not included in this device tree; NSS hardware acceleration
-regions are not configured here).
+The DTS is built on `ipq5018.dtsi` + `ipq5018-ess.dtsi` + `ipq5018-nss.dtsi` + `ipq5018-qcn6122.dtsi`,
+following the subtarget base used by devices on the same SoC. On this `nss` branch,
+`ipq5018-nss.dtsi` is included to enable wired NSS hardware acceleration; the non-NSS
+`main` branch omits `ipq5018-nss.dtsi` and NSS memory reservations.
 
 Two existing OpenWrt device trees were used as direct references:
 
@@ -38,15 +38,24 @@ is not shared between the two boards' patch sets.
 upstream tree ship with (many have 512MB or 1GB). In this DTS:
 
 - `chosen { bootargs-append = " root=/dev/ubiblock0_1 coherent_pool=2M"; };` sets the
-  root device to `/dev/ubiblock0_1` and the coherent DMA pool to 2MB. Persistent NAND
-  boot via `ubiblock0_1` and steady-state RAM headroom (~64 MiB available after the
-  `v0.7-1` reserved-memory reclaim) have been validated on physical hardware through
-  `v0.7-4`. `root=/dev/ubiblock0_1` is the standard pattern across
+  root device to `/dev/ubiblock0_1` and the coherent DMA pool to 2 MB. Keep
+  `coherent_pool=2M`: hardware testing during v0.8-rc0 proved that reducing it to
+  `512K` breaks Q6 firmware boot in `mdt_loader` (`dma_alloc_coherent(..., GFP_DMA)`
+  returns `-12`). `root=/dev/ubiblock0_1` is the standard pattern across
   `qualcommax/ipq50xx` SPI-NAND devices (AX55 v1, AX850, WRC-X3000GS2, and others):
   the kernel attaches the `rootfs` NAND partition as a UBI volume at runtime, and
-  `ubiblock0_1` is the block device exposed after that attach. It is not specific to
-  this device and not a leftover from a different device profile.
-- No explicit NSS memory reservation (`nss_region`) is declared.
+  `ubiblock0_1` is the block device exposed after that attach.
+- `reserved-memory` deletes three unused upstream nodes (`tz_apps@4a400000`,
+  `bootloader@4a800000`, and `sbl@4aa00000`), reclaiming 7 MiB of RAM (matching the
+  OEM FIT DTB, with zero phandle references). `wcss@4b000000` stays at 48 MiB
+  (`0x3000000`) because OpenWrt Q6 firmware uses the upper range for QCN6122 heap and
+  `qcom,m3-dump-addr`.
+- On this `nss` branch, `&nss_region` overrides the default reservation to 8 MiB
+  (`reg = <0x0 0x40000000 0x0 0x800000>;`), matching the live stock `running.dtb`.
+  `&nss0` deletes `qcom,wlanredirect-enabled` and `qcom,wlan-dataplane-offload-enabled`
+  for wired-only v0.8 operation so `qca-nss-drv` does not register unused Wi-Fi offload
+  handlers. With both Wi-Fi 6 radios, LuCI, SSH, and wired NSS active, physical hardware
+  keeps ~40-48 MiB available RAM (~65-70 MiB on non-NSS `main`).
 
 This constrained RAM size is also the reason this device is not expected to be accepted into
 OpenWrt mainline in its current form, see `KNOWN-ISSUES.md` §6.
@@ -95,18 +104,20 @@ The switch is described under `&mdio1` using the upstream `realtek,rtl8365mb` bi
   live device tree on real hardware, GPIO33 is confirmed to be the 2.4GHz LED with
   no reset function)
 - Internal MDIO bus (`realtek,smi-mdio`) declaring internal PHYs `ethernet-phy@0` through `@4`
-- Individual port nodes for `port@0`–`port@4` (the four LAN ports plus WAN), and CPU port
+- Individual port nodes for `port@0`-`port@4` (the four LAN ports plus WAN), and CPU port
   at `port@6` linked to `&gmac1`
-- Note: `realtek,headerless-cpu-port` is **not** set in this DTS.
+- Note: `realtek,headerless-cpu-port` is **not** set in this DTS. On the `nss` branch,
+  `rtl8365mb` stays bound and `nss-dwmac` switches `/sys/class/net/eth0/dsa/tagging`
+  to `rtl8365mb-8021q` before `netifd` brings up interfaces.
 
-The chip has been identified by static analysis, with two independent lines of
-evidence, as RTL8367S-VB ("family D" in Realtek's own driver naming), chip ID
-`0x6642`, chip revision `0x0010`. See `HARDWARE.md`'s Ethernet switch section and
-`docs/RESEARCH.md` for the derivation. Family D support itself is not upstream, it
-is provided by the ten local patches in
-`target/linux/generic/pending-6.18/777-01` through `777-10`, described in their own
-commit messages. This DTS assumes those patches are applied, it will not build
-cleanly against a stock `rtl8365mb` driver.
+Retail AX23 v2 / AX21 v5 units ship with either Realtek RTL8367S (`0x6367` rev `0x00A0`,
+"family C") or RTL8367S-VB (`0x6642` rev `0x0010`, "family D"), both verified over MDIO on
+physical hardware. See `HARDWARE.md`'s Ethernet switch section and `docs/RESEARCH.md`
+for the chip-ID derivation. Family D support itself is not upstream, it is provided by
+the ten local patches in `target/linux/generic/pending-6.18/777-01` through `777-10`
+(plus `778-01` `rtl8365mb-8021q` and `783` family-D bridge numbering on this `nss` branch),
+described in their own commit messages. This DTS assumes those patches are applied, it
+will not build cleanly against a stock `rtl8365mb` driver.
 
 These local patches are the project's pre-v7/v7 `net-next` switch-driver series
 tracked upstream as draft PR `openwrt/openwrt#19644`, which this tree has already
@@ -172,6 +183,11 @@ hardware testing and forensics:
   in `platform.sh`, `tp_boot_idx` slot flipping, and verified TP-Link HTTP recovery). See
   [`RFC.md`](RFC.md) and [`TESTING.md`](TESTING.md).
 
+- **Wired NSS integration (v0.8-beta / v0.8-1-beta):** Resolved on this `nss` branch
+  (`ipq5018-nss.dtsi`, 8 MiB `&nss_region`, `rtl8365mb-8021q` keeping the upstream Realtek
+  DSA driver bound, `coherent_pool=2M`). Hardware-validated on both family C (AX23 v2) and
+  family D (AX21 v5, 936/964 Mbps on 1 Gbps fiber).
+
 **Remaining open items:**
-- `v0.8` NSS hardware acceleration integration on Linux 6.18 (keeping the upstream Realtek DSA stack).
-- Upstream OpenWrt mainline PR preparation once `v0.8`-`v1.0` stabilize.
+- v0.8.1 Wi-Fi NSS offload (`wcss-sec-pil` / `ath11k` / `wifili`, tracked in Issue #10 and `v0.8.1-refb-ramtest-1`).
+- Upstream OpenWrt mainline PR preparation from non-NSS `main` once upstream dependencies align.

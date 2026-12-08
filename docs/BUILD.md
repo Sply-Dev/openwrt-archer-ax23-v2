@@ -1,6 +1,6 @@
 # Build instructions
 
-These instructions describe how to reproduce the OpenWrt build for the TP-Link Archer AX23 v2. See `TESTING.md` for the current hardware-validation status. The port has been validated on physical hardware through `v0.7-4`, including persistent NAND installation (`squashfs-factory.ubi`), dual-radio Wi-Fi 6, and native A/B `sysupgrade` via LuCI.
+These instructions describe how to reproduce the OpenWrt build for the TP-Link Archer AX23 v2. See `TESTING.md` for the current hardware-validation status. The port has been validated on physical hardware through v0.7-4 + PR #7 on `main` and v0.8-beta / v0.8-1-beta wired NSS on this `nss` branch, including persistent NAND installation (`squashfs-factory.ubi`), dual-radio Wi-Fi 6, and native A/B `sysupgrade` via LuCI.
 
 ## Prerequisites
 
@@ -12,7 +12,7 @@ Packages confirmed present in the environment used for the build:
 build-essential gawk libncurses-dev python3 python3-dev unzip zlib1g-dev
 ```
 
-**Disk space:** budget at least 25–30 GB free for a single target build (source tree, toolchain, and build artifacts).
+**Disk space:** budget at least 25-30 GB free for a single target build (source tree, toolchain, and build artifacts).
 
 **Time:** on a 2-core machine, a from-scratch build of this target takes on the order of hours. An incremental rebuild after a small change (e.g. editing the DTS) took around 18 minutes in the environment used for testing. Your mileage will vary heavily with core count.
 
@@ -138,7 +138,7 @@ For an initramfs image intended for non-persistent testing, also enable:
 CONFIG_TARGET_ROOTFS_INITRAMFS=y
 ```
 
-**Hardware validation through v0.5 was conducted using the initramfs image booted from RAM; from v0.6 through v0.7-4, validation also covers persistent NAND installation (`squashfs-factory.ubi`) and native A/B `sysupgrade` (`squashfs-sysupgrade.bin`).** See `TESTING.md` and `RFC.md` for full test results and installation procedures.
+**Hardware validation through v0.5 was conducted using the initramfs image booted from RAM; from v0.6 through v0.8-1-beta, validation also covers persistent NAND installation (`squashfs-factory.ubi`) and native A/B `sysupgrade` (`squashfs-sysupgrade.bin`).** See `TESTING.md` and `RFC.md` for full test results and installation procedures.
 
 ## 4. Build
 
@@ -205,9 +205,9 @@ What `0019`-`0028` add on top of `v0.6`:
 - `0025`: adds `kmod-ledtrig-network` to `DEVICE_PACKAGES` for kernel `lan(link)` tracking on `lan1`-`lan4` and migrates legacy `br-lan` LAN LED entries on `sysupgrade`.
 - `0026`: moves `atomic_inc(&ar->dp.num_tx_pending)` before TCL descriptor publication and debug `skb` access before DMA mapping in `ath11k/dp_tx.c` (`ath11k/966`).
 - `0027`: adds per-radio read-only `tx_resource_stats` debugfs counters (`/sys/kernel/debug/ath11k/*/tx_resource_stats`, `ath11k/966a`, enabled when `CONFIG_PACKAGE_MAC80211_DEBUGFS=y` selects `ATH11K_DEBUGFS`) separating IDR-full from other IDR errors and counting DMA/FIFO/release anomalies.
-- `0028` (`v0.8-1-beta` branch): adds wired NSS kernel config flags (`CONFIG_NF_CONNTRACK_DSCPREMARK_EXT=y`, `CONFIG_NET_DSA_TAG_RTL8365MB_8021Q=y`, `CONFIG_PANIC_TIMEOUT=1`), `98z-ax23-v08-nss-defaults` (`wifi_offload='0'`, `enabled='1'`), and NSS-aware `99-ax23-network-tuning`.
+- `0028` (`nss` branch): adds wired NSS kernel config flags (`CONFIG_NF_CONNTRACK_DSCPREMARK_EXT=y`, `CONFIG_NET_DSA_TAG_RTL8365MB_8021Q=y`, `CONFIG_PANIC_TIMEOUT=1`), `98z-ax23-v08-nss-defaults` (`wifi_offload='0'`, `enabled='1'`, preserving an explicit `nss.general.enabled='0'` across settings-preserving `sysupgrade` per PR #8), and NSS-aware `99-ax23-network-tuning`.
 
-### Wired NSS feed and local firmware (`v0.8-1-beta` branch)
+### Wired NSS feed and local firmware (`nss` branch)
 
 `tools/prepare-openwrt.sh` automatically copies the 28 wired NSS kernel patches (`target/linux/generic/pending-6.18/` and `target/linux/qualcommax/patches-6.18/`), `ipq5018-nss.dtsi`, the 4 helper files under `target/linux/qualcommax/files/`, and the open-source in-tree packages (`qca-dsa-nss`, `qca-dwmac-nss`, `qca8337-nss`, `rtl8367s-nss`, `nss-tools`, `luci-app-nss`) onto `98b1185d03`.
 
@@ -238,6 +238,8 @@ python3 /path/to/ax23v2-public/tests/host/check_ax23_tx_resources.py \
 python3 /path/to/ax23v2-public/tests/host/check_mpd_recovery.py \
     build_dir/target-*/linux-qualcommax_ipq50xx/linux-*/drivers/remoteproc/qcom_q6v5_mpd.c
 python3 -m unittest discover -s /path/to/ax23v2-public/tests/host -p 'test_*.py'
+python3 /path/to/ax23v2-public/package/nss/nss-tools/tests/tagger-guard.test.py
+python3 /path/to/ax23v2-public/package/kernel/qca8337-nss/tests/init.test.py
 ```
 
 See [`tests/host/README.md`](../tests/host/README.md) for the `--expect-publication-race` negative control on unpatched `dp_tx.c`.
@@ -246,7 +248,7 @@ See [`tests/host/README.md`](../tests/host/README.md) for the `--expect-publicat
 
 The repository includes build, diagnostic, and RAM-test helpers under `tools/`:
 
-- `tools/prepare-openwrt.sh`: applies the DTS, `777-*.patch`, `ipq50xx.mk` device block, and all `patches/00*.patch` files to a clean OpenWrt checkout at `98b1185d039344553aaf8270d0661cfad4f0a54d`.
+- `tools/prepare-openwrt.sh`: applies the DTS (`ipq5018-archer-ax23-v2.dts` and `ipq5018-nss.dtsi`), `777-*.patch`, the 28 wired NSS kernel patches and qualcommax helpers, the `ipq50xx.mk` device block, all `patches/00*.patch` files, `package/ax23-radio`, and all in-tree NSS packages (`qca-dsa-nss`, `qca-dwmac-nss`, `qca8337-nss`, `rtl8367s-nss`, `nss-tools`, `luci-app-nss`) to a clean OpenWrt checkout at `98b1185d039344553aaf8270d0661cfad4f0a54d`.
 - `tools/ensure-build-git-trust.sh`: marks OpenWrt and feed checkouts as Git `safe.directory` inside isolated build containers.
 - `tools/ax23-snapshot.sh`: read-only router snapshot (UCI tuning state, `/proc/meminfo`, CPU/softirq/IRQ counters, and `nss-status` when present, without leaking MACs or SSIDs).
 - `tools/ax23-ab-client.py`: read-only Linux client runner for A/B `iperf3` throughput and ping latency measurements.

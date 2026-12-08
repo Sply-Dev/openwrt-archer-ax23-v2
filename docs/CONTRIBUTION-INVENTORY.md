@@ -1,7 +1,7 @@
 # AX23 v2 contribution inventory (`v0.6-wifi-integration`)
 
 > [!NOTE]
-> Historical snapshot recording the `v0.5 -> v0.6` integration transition. Later patches (`0018`-`0025`, covering `v0.7` through `v0.7-4`) are documented in [`TESTING.md`](TESTING.md) and [`BUILD.md`](BUILD.md).
+> Historical snapshot recording the v0.5 -> v0.6 integration transition. Later patches (0019-0028, covering v0.7 through the wired NSS `nss` branch) are documented in [`TESTING.md`](TESTING.md), [`BUILD.md`](BUILD.md), and [`CREDITS.md`](CREDITS.md).
 
 Baseline: `Sply-Dev/openwrt-archer-ax23-v2` `main` at `c4fe9ad` (which includes patches `0001`–`0005` plus `0006-qualcommax-ipq50xx-uniphy-pcs-preconfig.patch` from v0.5). The external engineering source evaluated here is [`john35413/openwrt-archer-ax23-v2-build`](https://github.com/john35413/openwrt-archer-ax23-v2-build) (`dev` at `ed48a54`) and PR #2 ([`Sply-Dev/openwrt-archer-ax23-v2#2`](https://github.com/Sply-Dev/openwrt-archer-ax23-v2/pull/2)).
 

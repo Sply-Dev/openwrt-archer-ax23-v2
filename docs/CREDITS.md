@@ -11,7 +11,7 @@ authors, so that credit lands where it belongs.
 - `patches/0002-add-tplink-archer-ax23-v2-network-defaults.patch` - AX23 v2 LAN/WAN interface roles
 - `patches/0003-add-tplink-archer-ax23-v2-label-mac.patch` - factory MAC address retrieval from tp_data
 - `patches/0004-add-tplink-archer-ax23-v2-tp-data-mount.patch` - preinit mount for tp_data UBIFS volume
-- `patches/0019`-`0023`, `patches/0025` - VM/network defaults, unused package stripping, A/B `sysupgrade`, `ax23-radio` integration, event-driven 3-state WAN LED, and `kmod-ledtrig-network` LAN LED wiring + `sysupgrade` migration
+- `patches/0019`-`0023`, `patches/0025`, `patches/0028` - VM/network defaults, unused package stripping, A/B `sysupgrade`, `ax23-radio` integration, event-driven 3-state WAN LED, `kmod-ledtrig-network` LAN LED wiring + `sysupgrade` migration, and wired NSS kernel flags/defaults on the `nss` branch
 - Second-layer `rproc_shutdown()` / `RPROC_CRASHED` refcount fix folded into `patches/0012-q6-mpd-root-user-pd-recovery.patch` and scenario `S9` in `tests/host/check_mpd_recovery.py` (see [`CONTRIBUTION-INVENTORY.md`](CONTRIBUTION-INVENTORY.md))
 - All of `docs/` - written for this repository, except where it describes or
   quotes someone else's work (credited inline and here)
@@ -25,10 +25,13 @@ authors, so that credit lands where it belongs.
   polarity and LAN/WAN `netdev` triggers (v0.4/v0.4-2), direct WAN connectivity
   (v0.4-2/v0.4-3), automated preinit factory MAC reading from `tp_data/default-mac`
   (v0.4-3), UNIPHY PCS cold-boot 2.5G trunk lock (v0.5), dual-radio Wi-Fi bring-up
-  (v0.6), and 1 Gbps symmetrical fiber throughput (v0.7-3: 600-650 Mbps Ethernet,
-  500/600 Mbps 5 GHz, 160-180 Mbps 2.4 GHz). Also reported the `-28` download burst
-  drops, the `br-lan` Ethernet LED behavior, and the FCC ID `2BH7FAX53` match that
-  drove the `v0.7-4` fixes. Active testing documented in OpenWrt forum thread `t/254876`.
+  (v0.6), 1 Gbps symmetrical fiber throughput (v0.7-3: 600-650 Mbps Ethernet,
+  500/600 Mbps 5 GHz, 160-180 Mbps 2.4 GHz; v0.7-4: 763/663 Mbps wired, 514/570 Mbps
+  5 GHz, 188/181 Mbps 2.4 GHz), and wired NSS line-rate saturation on v0.8-beta
+  (936 Mbps down / 964 Mbps up, 99.8% TX/RX offload, first hardware confirmation of
+  family D with `rtl8365mb-8021q` and patch 783). Also reported the `-28` download burst
+  drops, the `br-lan` Ethernet LED behavior, and the FCC ID 2BH7FAX53 match that
+  drove the v0.7-4 fixes. Active testing documented in OpenWrt forum thread `t/254876`.
 
 ## Technical contributors
 
@@ -39,7 +42,11 @@ authors, so that credit lands where it belongs.
   and PR #7 (`patches/0026` TX publication ordering fix, `patches/0027` `tx_resource_stats`
   diagnostics, `tests/host/check_ax23_tx_resources.py`,
   `reports/AX23-ATH11K-TX-ENOSPC-ROOT-CAUSE.md`, and the `tools/` diagnostic and RAM-test
-  FIT scripts). Patches `0007` through `0017`, `0026`, `0027`, `package/ax23-radio/`,
+  FIT scripts), PR #8 (preserving explicit `nss.general.enabled='0'` across `sysupgrade`
+  with `tests/host/test_ax23_nss_default_preserves_disable.py`), PR #9 (`switch_to_8021q`
+  failure guard in `nss-dwmac.init` with `package/nss/nss-tools/tests/tagger-guard.test.py`),
+  and ongoing v0.8.1 Wi-Fi NSS research in Issue #10 (`v0.8.1-refb-ramtest-1`).
+  Patches `0007` through `0017`, `0026`, `0027`, `package/ax23-radio/`,
   and the host-model verification scripts in `tests/host/` are carried in from that work
   (with the `wcss_pd_put_rpd()` refcount fix folded into `0012` and
   `DP_TX_COMP_RING_SIZE_LOWMEM` raised to `4096` in `0008`) and are **not this project's
@@ -48,7 +55,7 @@ authors, so that credit lands where it belongs.
 - **Stanislaw Pal (`kuncy7`, `kuncy7@gmail.com`)** - author of
   `0958a-net-stmmac-dwmac1000-keep-PAUSE-frames-out-of-the-receive-path.patch`
   (carried in as `patches/0024-qualcommax-stmmac-keep-pause-frames-out-of-rx-path.patch`)
-  and the IPQ5018 Linux 6.18 wired NSS stack carried on the `v0.8-1-beta` branch from
+  and the IPQ5018 Linux 6.18 wired NSS stack carried on the `nss` branch from
   `kuncy7/openwrt-nss-edma` (`13b4ecfd`) and `kuncy7/nss-packages` (`dfbcb502`): the 28
   wired NSS/DSA/stmmac/ECM kernel patches, `ipq5018-nss.dtsi`, `target/linux/qualcommax/files/`
   helpers, `qca-dsa-nss`, `qca-dwmac-nss`, `qca8337-nss`, `rtl8367s-nss`, `nss-tools`, and `luci-app-nss`. All original

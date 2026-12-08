@@ -84,11 +84,10 @@ clocks were measured at 312.5 MHz. The OEM DTB says
 `2500base-x` with speed 2500 and `pause`. OpenWrt boot logs report
 the CPU link up at 2.5 Gbit/s full duplex with RX/TX flow control.
 
-**Hardware validation:** Physical testing through v0.5 confirmed:
-- Switch detection and CPU link up at 2.5 Gbps / Full (`[REPORTED]` in v0.5: trunk locks at 2.56 s after UNIPHY PCS preconfiguration, with 3/3 cold boots and 2/2 soft reboots clean).
-- LAN ports 1-4 operational under `br-lan` bridge with LAN-to-LAN packet forwarding (v0.3).
-- WAN port negotiating at 1Gbps/Full with successful external ICMP ping from the router (v0.4-2 / v0.4-3).
-- Client LAN-to-WAN NAT forwarding with automatic DHCP (`[REPORTED]` in v0.5 by Veraxis: 444.95 Mbps down / 100.35 Mbps up, 12.0 ms ping, 1.00 ms jitter).
+**Hardware validation:** Physical testing confirmed:
+- Switch detection on both family C (`RTL8367S`, AX23 v2) and family D (`RTL8367S-VB`, AX21 v5) with CPU link up at 2.5 Gbps / Full (`[REPORTED]` in v0.5: trunk locks at 2.56 s after UNIPHY PCS preconfiguration, 3/3 cold boots and 2/2 soft reboots clean).
+- LAN ports 1-4 operational under `br-lan` bridge with LAN-to-LAN packet forwarding (v0.3) and WAN negotiating 1Gbps/Full with external connectivity (v0.4-2 / v0.4-3).
+- Client LAN-to-WAN NAT forwarding on 1 Gbps symmetrical fiber (Veraxis, AX21 v5): 763/663 Mbps pre-NSS (v0.7-4) and 936/964 Mbps with wired NSS (`rtl8365mb-8021q` + patch 783, 99.8% offload, v0.8-beta).
 
 ## Radios
 
@@ -145,7 +144,7 @@ The OEM `wifi_fw_mount` init script symlinks this `WIFI_FW/` directory to
 | 36 | MDC | N/A |
 | 37 | MDIO | N/A |
 
-`[VERIFIED]`/`[REPORTED]` All 7 LED nodes were confirmed `GPIO_ACTIVE_HIGH` from the live OEM device tree and physical testing (v0.4). LAN and WAN `netdev` link/activity triggers were confirmed working in v0.4-2. Physical LAN1–4 port mapping was confirmed working under `br-lan` in v0.3.
+`[VERIFIED]`/`[REPORTED]` All 7 LED nodes were confirmed `GPIO_ACTIVE_HIGH` from the live OEM device tree and physical testing (v0.4 onward). Current LED drivers: `kmod-ledtrig-network` (`lan(link)` on `lan1`-`lan4`) for LAN, `ax23-radio` OF-aliases for 2.4/5 GHz Wi-Fi, and 3-state event-driven `ax23-wan-led` hotplug for `white:wan`/`amber:wan`. Physical LAN1-4 port mapping was confirmed working under `br-lan` from v0.3 onward.
 
 ## NAND partition layout
 
