@@ -29,7 +29,10 @@ authors, so that credit lands where it belongs.
   500/600 Mbps 5 GHz, 160-180 Mbps 2.4 GHz; v0.7-4: 763/663 Mbps wired, 514/570 Mbps
   5 GHz, 188/181 Mbps 2.4 GHz), and wired NSS line-rate saturation on v0.8-beta
   (936 Mbps down / 964 Mbps up, 99.8% TX/RX offload, first hardware confirmation of
-  family D with `rtl8365mb-8021q` and patch 783). Also reported the `-28` download burst
+  family D with `rtl8365mb-8021q` and patch 783), and the `v0.8.1-refb-ramtest-1`
+  UART + TFTP boot on AX21 v5 (confirming `qcom_q6v5_wcss_sec` + Candidate A 48 MiB DT +
+  54.6 MiB available RAM post-radio with `wifi_offload=0`, and exposing the `nss.init`
+  early `ath11k` autoload quirk). Also reported the `-28` download burst
   drops, the `br-lan` Ethernet LED behavior, and the FCC ID 2BH7FAX53 match that
   drove the v0.7-4 fixes. Active testing documented in OpenWrt forum thread `t/254876`.
 
@@ -45,7 +48,8 @@ authors, so that credit lands where it belongs.
   FIT scripts), PR #8 (preserving explicit `nss.general.enabled='0'` across `sysupgrade`
   with `tests/host/test_ax23_nss_default_preserves_disable.py`), PR #9 (`switch_to_8021q`
   failure guard in `nss-dwmac.init` with `package/nss/nss-tools/tests/tagger-guard.test.py`),
-  and ongoing v0.8.1 Wi-Fi NSS research in Issue #10 (`v0.8.1-refb-ramtest-1`).
+  and ongoing v0.8.1 Wi-Fi NSS research in Issue #10 (`v0.8.1-refb-ramtest-1` and the
+  Stage 4a manual-activation gate in `v0.8.1-refb-ramtest-2`).
   Patches `0007` through `0017`, `0026`, `0027`, `package/ax23-radio/`,
   and the host-model verification scripts in `tests/host/` are carried in from that work
   (with the `wcss_pd_put_rpd()` refcount fix folded into `0012` and
@@ -96,11 +100,12 @@ The following reviewers are credited in the carried patch headers:
 
 Each patch file keeps its original `From:`/`Signed-off-by:`/`Reviewed-by:`
 header, which records authorship and review. See the patch files for
-exact attribution. This repository carries them because the AX23 v2's switch (RTL8367SC per
-static chip-ID analysis, "family D" - see `KNOWN-ISSUES.md` §1; RTL8367SC is
-only the commercial name printed on the unit, not the driver-level chip
-identity) needs the functionality they add, and the DTS in this tree assumes
-they are applied; see [`DEVICE-TREE.md`](DEVICE-TREE.md). They are licensed `GPL-2.0-or-later`
+exact attribution. This repository carries them because retail AX23 v2 / AX21 v5
+units ship with either RTL8367S (family C, `0x6367`) or RTL8367S-VB (family D,
+`0x6642`; see `KNOWN-ISSUES.md` §1 - RTL8367SC is only the commercial name printed
+on some units, not the driver-level chip identity), so family-D units need the
+functionality they add, and the DTS in this tree assumes they are applied; see
+[`DEVICE-TREE.md`](DEVICE-TREE.md). They are licensed `GPL-2.0-or-later`
 per the kernel tree they patch; see each patch file for specifics.
 
 > **Note on the earlier (v1) revision:** this repository previously carried

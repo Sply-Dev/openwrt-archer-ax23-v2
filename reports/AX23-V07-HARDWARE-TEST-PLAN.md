@@ -1,5 +1,8 @@
 # Archer AX23 v2 v0.7 hardware test plan
 
+> [!NOTE]
+> Historical v0.7 pre-hardware test plan from PR #4 (authored by @john35413). Kept for reference; for recorded hardware results through v0.8-1-beta and v0.8.1 RAM-test work, see [`docs/TESTING.md`](../docs/TESTING.md).
+
 ## Scope and approval
 
 The owner must explicitly approve the test session before the router is touched. Use an isolated LAN/WAN setup, serial console and the owner's existing RAM-only boot process. Confirm the image hash and log the exact source, feeds, package manifest, test profile, unit hardware revision and RF country. Use only board files supplied privately from this unit. The shell, web UI and serial log may contain factory MACs, credentials or serial numbers. Redact them before sharing. Refer to [build and rollback instructions](AX23-V07-PR4-REVIEW.md) and the [source manifest](AX23-V07-SOURCE-MANIFEST.md).

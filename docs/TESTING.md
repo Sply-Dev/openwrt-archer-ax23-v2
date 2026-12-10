@@ -1,15 +1,17 @@
 # Testing status
 
-> **Hardware validation status (2026-12-08):** Both the non-NSS `main` branch (v0.7-4 + PR #7
+> **Hardware validation status (2026-12-10):** Both the non-NSS `main` branch (v0.7-4 + PR #7
 > Mixed-Control) and the `nss` branch (v0.8-beta / v0.8-1-beta, wired NSS/ECM with `wifi_offload=0`)
 > are hardware-validated on physical retail Archer AX23 v2 (RTL8367S family C, `0x6367`) and
 > Archer AX21 v5 (FCC ID 2BH7FAX53, RTL8367S-VB family D, `0x6642`). On 1 Gbps symmetrical fiber
 > (Veraxis, AX21 v5, v0.8-beta), wired NSS hits 936 Mbps down / 964 Mbps up at 99.8% offload and
 > 1% NSS core0 load. On AX23 v2, v0.8-1-beta (wired NSS + PR #7 0026/0027) passed mixed load,
 > real 15 s cold-boot, and a 20.1-hour continuous burn-in (45.12 MiB avg available RAM, 0 errors).
-> Follow-up fixes on `nss` (PR #8, PR #9, and `6973895`) are host-tested pending the next hardware
-> build, and the experimental Wi-Fi NSS image `v0.8.1-refb-ramtest-1` (Issue #10, UART/TFTP RAM-only)
-> passed all offline gates and is waiting on Veraxis's hardware run.
+> Follow-up fixes on `nss` (PR #8, PR #9, and `6973895`) are host-tested pending the next wired
+> hardware build. Under Issue #10 (v0.8.1 Wi-Fi NSS research), Veraxis ran `v0.8.1-refb-ramtest-1`
+> on AX21 v5 cleanly (54.6 MiB available post-radio, `wifi_offload=0`), a squashfs trial (`v0.8.1-alpha1`)
+> on AX23 v2 hit a ~17-20 s reset loop under `Keep settings`, and the Stage 4a manual-activation
+> RAM-only build `v0.8.1-refb-ramtest-2` (22/22 offline gates PASS) is now published awaiting UART + TFTP runs.
 
 The [`archer-ax23-v2-port-status.md`](archer-ax23-v2-port-status.md) file contains
 historical review snapshots; this document tracks the active hardware validation log.
@@ -293,24 +295,32 @@ Source: project owner, physical retail TP-Link Archer AX23 v2 (Slot 0, `tp_boot_
   - `openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2-squashfs-sysupgrade.bin`: `106401ee175f9dd5e53c8317a2398c6a56a0a7c521ccd1ec0f13487a57873f4e`
   - `openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2.manifest`: `bf9f6a3442376d3c5f300d3b93c91f68b01e75047a46d8d698b8eccd316e27e4`
 
-### Post-v0.8-1-beta fixes on `nss` and v0.8.1-refb-ramtest-1 (2026-12-06 to 2026-12-08)
+### Post-v0.8-1-beta fixes on `nss` and v0.8.1 Wi-Fi NSS research (2026-12-06 to 2026-12-10)
 
 - **Host-tested fixes merged on `nss` (pending next wired hardware build):**
   - PR #8 (`5dfc6f7` by @john35413): `98z-ax23-v08-nss-defaults` preserves an explicit `nss.general.enabled='0'` across settings-preserving `sysupgrade`; verified by `tests/host/test_ax23_nss_default_preserves_disable.py` (3/3 PASS + negative control).
   - PR #9 (`2069e95` by @john35413): `nss-dwmac.init` aborts NSS takeover and falls back to `wifi_load 0` when `switch_to_8021q` fails; verified by `package/nss/nss-tools/tests/tagger-guard.test.py` (2/2 PASS + negative control).
   - Commit `6973895`: vendors `package/kernel/qca8337-nss` (`02a7d49d`) and `package/kernel/rtl8367s-nss` (`73eb176c`) unmodified from `kuncy7/openwrt-nss-edma` (`13b4ecfd`) and copies them in `tools/prepare-openwrt.sh`; verified by clean worktree run + `package/kernel/qca8337-nss/tests/init.test.py` (5/5 PASS) and 41 host tests.
-- **Experimental Wi-Fi NSS RAM-test image (`v0.8.1-refb-ramtest-1`, `[VERIFIED OFFLINE - PENDING UART TFTP HARDWARE TEST]`):**
-  - Built from a disposable checkout combining `nss` (`a46525f`) with @john35413's `research/v081-wifi-nss-ref-b` (`d30a451`, `wcss-sec-pil` + `ath11k`/`ath11k_ahb` NSS + `ATH_DEBUG`, LuCI stripped, `ath11k-ahb` autoload disabled, read-only NAND DTB via `make_ramtest_fit.sh`).
-  - Passed all offline gates: `check-refb-ramtest.py` Parts A-D PASS, `ramtest-artifacts.test.py` 42/42 PASS, `ramtest-safety.test.py` 19/19 PASS against compiled `ath11k.ko`, `fw-mbn-links.test.py` 8/8 PASS, `pbuf-ecm-owner.test.py` 3/3 PASS, and bit-identical `board-2.bin`.
+- **`v0.8.1-refb-ramtest-1` UART + TFTP run on AX21 v5 (`[REPORTED]` by Veraxis, 2026-12-09, forum `t/254876` posts #114-#115):**
+  - Built from a disposable checkout combining `nss` (`a46525f`) with @john35413's `research/v081-wifi-nss-ref-b` (`d30a451`, `wcss-sec-pil` + `ath11k`/`ath11k_ahb` NSS + `ATH_DEBUG`, LuCI stripped, `ath11k-ahb` autoload disabled, read-only NAND DTB via `make_ramtest_fit.sh`). Published `ax23-refb-ramtest.itb` (12,807,920 B, SHA-256 `bcd58a894b713ad69e6a622663040772cd407b1dd618513b7e7d733fb766c900`).
+  - Hardware result on AX21 v5 (family D `RTL8367S-VB`, U-Boot `2016.01 (Feb 24 2025 - 17:23:24 +0800), Build: jenkins-Router-Archer_AX23v2-8`): `ax23-ramboot-check.sh` returned `SUMMARY: failures=0` with all 16 MTDs `flags=0x0 ro`, `NSS.FW.12.2-156-MP.R` active (`OFFLOAD ACTIVE`, `core0 1%`), Candidate A 48 MiB contiguous reserved memory (`20 + 13 + 14 + 1 MiB`), `remoteproc0` (`q6wcss` via `qcom_q6v5_wcss_sec`) booting `q6_fw.mbn` in 110 ms without `-95` (code-path deduction on this AX21 v5 unit; does not prove AX23 v2 QSEE behavior), both `phy0` and `phy1` registered with `0:ART` caldata (`country US: DFS-FCC`, APs `disabled='1'`), and post-radio `MemAvailable` at `55,524-55,880 kB` (~54.6 MiB) in initramfs with `wifi_offload=0`.
+  - **Harness finding (do not reuse `ramtest-1` for M1):** `/etc/init.d/nss` called `wifi_load 0` automatically at ~17.34 s even with `wifi_offload=0`, so `ath11k` loaded before the shell prompt. As a result, true pre-`ath11k` M1 was not measured and the later `modprobe ath11k debug_mask=0x61` was a no-op (no verbose QMI segment dump).
+- **Local `v0.8.1-alpha1` squashfs trial on AX23 v2 (2026-12-09, `[VERIFIED]` failure & recovery):**
+  - Flashing an experimental squashfs build (`wcss-sec-pil` + `ath11k` NSS + LuCI) into Slot 1 (`mtd12`) via LuCI with `Keep settings` (both APs enabled, verified via `uci show wireless | grep disabled` returning empty on the restored backup) caused a reproducible ~17-20 s reset loop on the owner's UART-less AX23 v2 (family C `RTL8367S`), resetting before LAN link or the 300 s userspace watchdog could run.
+  - Recovered cleanly via stock TP-Link HTTP recovery (flashed stock 1.1.2 into Slot 0 / `mtd11` and set `tp_boot_idx=0`), then restored `v0.8-1-beta` (`060e677d...`) into Slot 1 (`mtd12`, `tp_boot_idx=1`). Read-only AX23 v2 checks confirmed the same U-Boot build date (`Feb 24 2025 - 17:23:24 +0800`).
+  - Offline source and config audit between `v0.8-1-beta` and `v0.8.1-alpha1` showed byte-identical `drivers/net/dsa/realtek/` and `net/dsa/` C sources, inert `CONFIG_NET_DSA_REALTEK_SMI=y` under MDIO DTB, and synchronous `42-dsa-rtl8365mb` boot loading at ~2.6 s (~14 s before `S19nss`), pointing away from the switch driver and leaving `wcss-sec-pil` / QSEE / AP startup as the primary open hypothesis pending an AX23 v2 UART trace. Do **not** use `ramoops@4a600000` for crash capture on this board: it overlaps the historical 4 MiB `tz_apps@4a400000` range.
+- **Stage 4a manual-activation RAM-test image (`v0.8.1-refb-ramtest-2`, `[VERIFIED OFFLINE - PENDING UART TFTP HARDWARE TEST]`):**
+  - Built in a clean disposable tree from OpenWrt `98b1185d`, NSS ref `13b4ecfd`, and @john35413's `research/dec09-stage4a-ramtest-guard` (`d1f22f4d`), which adds `manual_activation='1'`, `wifi_autoload='0'`, `wifi_offload='0'`, AP quarantine, and fail-closed `zz-stage4a-manual` checks so native DSA, wired NSS (M1), and `ath11k` (`debug_mask=0x61`, QMI, M2) can be stepped manually.
+  - Passed all offline artifact gates (`check-refb-ramtest.py` Parts A-D: `22/22 RESULT: PASS`, with a 1-line local fix in host checker `fill_only()` accepting `zz-stage4a-manual` setting `wifi_offload='0'`; 0 bytes changed in firmware/DTB/rootfs/FIT; 1 positive + 3 negative controls PASS; `stage4a-ramtest-check.test.py` 27/27 OK; 0 installable images in `bin/`).
   - Published as a UART + TFTP RAM-only pre-release (`DO NOT FLASH`):
-    - `ax23-refb-ramtest.itb` (12,807,920 B): SHA-256 `bcd58a894b713ad69e6a622663040772cd407b1dd618513b7e7d733fb766c900`
+    - `ax23-refb-ramtest.itb` (12,748,380 B): SHA-256 `6b8cc73c0cd6dcc5fde28fd5ca45b7c20405e704699b218f7fab1990a126ee9c`
     - `ax23-ramboot-check.sh`: SHA-256 `5d1c88575795b8330f39cb22dfa80f3bacbac2e5be624370f4d1ebf1baa402bd`
-  - Waiting on Veraxis to execute the UART/TFTP hardware gates (N1/W1/M1/Q1/Q2/S1/C1/M2).
+  - Waiting on UART + TFTP runs (Veraxis on AX21 v5 for true M1 + `debug_mask=0x61` QMI segment trace, and a family-C AX23 v2 UART tester to isolate the AX23 reset loop).
 
 ## Remaining validation items
 
 See [`ROADMAP.md`](../ROADMAP.md) for the full plan. Current open items:
 
-1. **Hardware validation of `v0.8.1-refb-ramtest-1` (Issue #10):** Waiting on Veraxis's UART + TFTP run of the RAM-only Wi-Fi NSS test image (gates N1/W1/M1/Q1/Q2/S1/C1/M2).
+1. **Hardware validation of `v0.8.1-refb-ramtest-2` (Issue #10):** Waiting on Veraxis's AX21 v5 UART + TFTP run (true pre-`ath11k` M1 >= 37 MiB + verbose `debug_mask=0x61` QMI segment sizes + M2 >= 16 MiB) and an AX23 v2 (family C) UART run to isolate the `v0.8.1-alpha1` ~17-20 s reset loop.
 2. **Next wired NSS hardware build (`nss` HEAD `6973895`):** Validate PR #8 (`sysupgrade` disable preservation), PR #9 (`switch_to_8021q` fallback guard), and `tx_resource_stats` under 1 Gbps symmetrical WAN load.
 3. **Multi-client `iperf3` stress tests:** Formal LAN-to-WAN and Wi-Fi multi-client benchmarks remain optional future work.

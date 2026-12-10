@@ -95,8 +95,8 @@ the CPU link up at 2.5 Gbit/s full duplex with RX/TX flow control.
 
 | Band | Chip | Interface | Driver (OpenWrt) |
 |---|---|---|---|
-| 2.4GHz | IPQ5018 internal | Not specified | `ath11k` |
-| 5GHz | QCN6102 (firmware: `qcn6122`) | PCIe | `ath11k` |
+| 2.4 GHz | IPQ5018 internal | AHB (Q6 user PD `pd-1`) | `ath11k` / `ath11k_ahb` |
+| 5 GHz | QCN6102 (firmware: `qcn6122`) | Hybrid bus / AHB (Q6 user PD `pd-2`, no `ath11k_pci`) | `ath11k` / `ath11k_ahb` |
 
 Board calibration data for both radios is present in the OEM rootfs independent of the
 `ART` NAND partition:
@@ -107,7 +107,7 @@ CA/default/lib/firmware/IPQ5018/WIFI_FW/qcn6122/bdwlan.b60   (128KB, 5GHz)
 ```
 
 The OEM `wifi_fw_mount` init script symlinks this `WIFI_FW/` directory to
-`/lib/firmware/IPQ5018/` at runtime. Offsets in the `ART` NAND partition (`0x1000` for 2.4 GHz and `0x26800` for 5 GHz) were confirmed bit-for-bit against hardware partition dumps (`[VERIFIED]`), which carry per-unit factory RF calibration bytes where the squashfs `bdwlan.b24`/`b60` templates are zero-filled. On stock firmware running on physical hardware (`[VERIFIED]`), `ath0` (2.4 GHz) reports `Tx-Power: 24 dBm` / `Noise level: -101 dBm` and `ath1` (5 GHz) reports `Tx-Power: 26 dBm` / `Noise level: -97 dBm`. In OpenWrt builds v0.1-v0.5, radio bring-up failed with QMI board-file error `-12` because no `board-2.bin` package was installed in the rootfs (`[VERIFIED]`). Starting in `v0.6` (and validated through `v0.7-4`), `ipq-wifi-tplink_archer-ax23-v2` and the low-memory `ath11k` / Q6 recovery patches (`0007`-`0016`) resolved radio bring-up on physical hardware (`[VERIFIED]`, both Wi-Fi 6 APs active at factory TX power). See [`KNOWN-ISSUES.md`](KNOWN-ISSUES.md) Section 2 and [`TESTING.md`](TESTING.md).
+`/lib/firmware/IPQ5018/` at runtime. Offsets in the `ART` NAND partition (`0x1000` for 2.4 GHz and `0x26800` for 5 GHz) were confirmed bit-for-bit against hardware partition dumps (`[VERIFIED]`), which carry per-unit factory RF calibration bytes where the squashfs `bdwlan.b24`/`b60` templates are zero-filled. On stock firmware running on physical hardware (`[VERIFIED]`), `ath0` (2.4 GHz) reports `Tx-Power: 24 dBm` / `Noise level: -101 dBm` and `ath1` (5 GHz) reports `Tx-Power: 26 dBm` / `Noise level: -97 dBm`. In OpenWrt builds v0.1-v0.5, radio bring-up failed with QMI board-file error `-12` because no `board-2.bin` package was installed in the rootfs (`[VERIFIED]`). Starting in v0.6 (and validated through v0.8-1-beta), `ipq-wifi-tplink_archer-ax23-v2` and the low-memory `ath11k` / Q6 recovery patches (`0007`-`0016`) resolved radio bring-up on physical hardware (`[VERIFIED]`, both Wi-Fi 6 APs active at factory TX power). See [`KNOWN-ISSUES.md`](KNOWN-ISSUES.md) Section 2 and [`TESTING.md`](TESTING.md).
 
 ## UART
 
@@ -144,31 +144,30 @@ The OEM `wifi_fw_mount` init script symlinks this `WIFI_FW/` directory to
 | 36 | MDC | N/A |
 | 37 | MDIO | N/A |
 
-`[VERIFIED]`/`[REPORTED]` All 7 LED nodes were confirmed `GPIO_ACTIVE_HIGH` from the live OEM device tree and physical testing (v0.4 onward). Current LED drivers: `kmod-ledtrig-network` (`lan(link)` on `lan1`-`lan4`) for LAN, `ax23-radio` OF-aliases for 2.4/5 GHz Wi-Fi, and 3-state event-driven `ax23-wan-led` hotplug for `white:wan`/`amber:wan`. Physical LAN1-4 port mapping was confirmed working under `br-lan` from v0.3 onward.
+`[VERIFIED]`/`[REPORTED]` All 7 LED nodes were confirmed `GPIO_ACTIVE_HIGH` from the live OEM device tree and physical testing (v0.4 onward). Physically the normal front-panel LEDs are green (even though current DTS/sysfs labels use `white:*`) and the WAN globe also has an amber/orange LED (`amber:wan`, GPIO12). Current LED drivers: `kmod-ledtrig-network` (`lan(link)` on `lan1`-`lan4`) for LAN, `ax23-radio` OF-aliases for 2.4/5 GHz Wi-Fi, and 3-state event-driven `ax23-wan-led` hotplug for `white:wan`/`amber:wan`. Physical LAN1-4 port mapping was confirmed working under `br-lan` from v0.3 onward.
 
 ## NAND partition layout
 
-`[SOURCE]`/`[VERIFIED]` Confirmed against the 1.1.2 rootfs and cross-checked by
-community members over UART.
+`[SOURCE]`/`[VERIFIED]` Confirmed against the 1.1.2 rootfs and runtime `/proc/mtd` dumps from both AX23 v2 and AX21 v5 hardware.
 
 | Partition | Offset | Size | Notes |
 |---|---|---|---|
-| SBL1 | `0x0` | 512K | |
-| MIBIB | `0x80000` | Not specified | |
-| BOOTCONFIG | `0x100000` | 256K | Read-only. Boot slot selection is handled through U-Boot environment (`fw_setenv tp_boot_idx`), not by writing this partition, see the note below. |
-| BOOTCONFIG1 | `0x140000` | 256K | Read-only, same reasoning as BOOTCONFIG above. |
-| QSEE | `0x180000` | 1M | |
-| DEVCFG | `0x280000` | Not specified | |
-| CDT | `0x2c0000` | Not specified | |
-| APPSBLENV | `0x300000` | Not specified | |
-| APPSBL | `0x380000` | 1.25M | |
-| ART | `0x4c0000` | 1M | MAC fields are erased `0xFF` by factory design; caldata at `0x1000` and `0x26800` |
-| TRAINING | `0x5c0000` | Not specified | |
-| rootfs | `0x640000` | 53M | Image A |
-| rootfs_1 | `0x3bc0000` | 53M | Image B |
-| tp_data | `0x7140000` | 8.25M | `[VERIFIED]` UBIFS volume containing `default-mac`, mounted during preinit (v0.4-3) |
-| radio | `0x7980000` | 4.25M | |
-| data | `0x7dc0000` | 512K | |
+| `0:SBL1` | `0x0` | 512 KiB (`0x80000`) | |
+| `0:MIBIB` | `0x80000` | 512 KiB (`0x80000`) | |
+| `0:BOOTCONFIG` | `0x100000` | 256 KiB (`0x40000`) | Read-only. Boot slot selection uses `fw_setenv tp_boot_idx`, not this partition (see below). |
+| `0:BOOTCONFIG1` | `0x140000` | 256 KiB (`0x40000`) | Read-only, same as `0:BOOTCONFIG`. |
+| `0:QSEE` | `0x180000` | 1 MiB (`0x100000`) | |
+| `0:DEVCFG` | `0x280000` | 256 KiB (`0x40000`) | |
+| `0:CDT` | `0x2c0000` | 256 KiB (`0x40000`) | |
+| `0:APPSBLENV` | `0x300000` | 512 KiB (`0x80000`) | U-Boot environment (`fw_env.config` uses offset `0x0`, env size `0x40000`, erase `0x20000`) |
+| `0:APPSBL` | `0x380000` | 1.25 MiB (`0x140000`) | U-Boot and TP-Link HTTP recovery server |
+| `0:ART` | `0x4c0000` | 1 MiB (`0x100000`) | MAC fields are erased `0xFF` by factory design; caldata at `0x1000` and `0x26800` |
+| `0:TRAINING` | `0x5c0000` | 512 KiB (`0x80000`) | |
+| `rootfs` | `0x640000` | 53.5 MiB (`0x3580000`) | Image A (Slot 0, 428 eraseblocks) |
+| `rootfs_1` | `0x3bc0000` | 53.5 MiB (`0x3580000`) | Image B (Slot 1, 428 eraseblocks) |
+| `tp_data` | `0x7140000` | 8.25 MiB (`0x840000`) | `[VERIFIED]` UBIFS volume containing `default-mac`, mounted during preinit (v0.4-3) |
+| `radio` | `0x7980000` | 4.25 MiB (`0x440000`) | |
+| `data` | `0x7dc0000` | 512 KiB (`0x80000`) | |
 
 **A/B boot mechanism note:** an earlier version of this document assumed sysupgrade
 needed write access to BOOTCONFIG/BOOTCONFIG1 to switch boot slots. This was

@@ -1,5 +1,8 @@
 # Archer AX23 v2 public v0.6 vs. standalone
 
+> [!NOTE]
+> Historical comparison snapshot from PR #4 (v0.6 era, authored by @john35413). For current hardware-validated baselines on `main` and the `nss` branch, see [`README.md`](../README.md) and [`docs/TESTING.md`](../docs/TESTING.md).
+
 ## Baselines and evidence
 
 Sply's public `main` and `v0.6-test` both resolve to `d9edf31c56781230c7852895f6c2a3e552e5402b`. PR #3 merged PR #2's selected logic and credited the contributors. The standalone comparison uses `dev` at `ed48a543af56d2495575983d1f14d6606550b4c3`. The source manifest records the other refs, kernel, backports and available release assets. The upstream inventory documents original authors and testing claims. [PR #2](https://github.com/Sply-Dev/openwrt-archer-ax23-v2/pull/2) · [PR #3](https://github.com/Sply-Dev/openwrt-archer-ax23-v2/pull/3) · [Contribution inventory](../docs/CONTRIBUTION-INVENTORY.md) · [Build inputs](AX23-V07-SOURCE-MANIFEST.md)

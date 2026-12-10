@@ -1,5 +1,8 @@
 # AX23 v0.7 source manifest
 
+> [!NOTE]
+> Historical pre-edit source manifest from PR #4 (2026-11-29, authored by @john35413). Kept as a point-in-time record; for current build instructions and pins, see [`docs/BUILD.md`](../docs/BUILD.md).
+
 Recorded before source edits on 2026-11-29.
 
 | Input | Exact revision |

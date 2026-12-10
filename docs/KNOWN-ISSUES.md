@@ -25,7 +25,7 @@ The register sequence read by `qca-ssdk.ko` (unlock write to `0x13C2`, chip ID f
 
 ## 2. ath11k / Q6 calibration, board data (`-12`), and regdomain handling
 
-**Status:** `[RESOLVED]` on physical hardware (`v0.6` / `v0.7` / `v0.7-1`). Both radios (`IPQ5018` 2.4 GHz and `QCN6122` 5 GHz) initialize cleanly in `fw_mem_mode = 2` with the `0:ART`-derived `board-2.bin` files, matching stock TX power (`26.00 dBm` on 5 GHz HE80) and factory MAC offsets (`label_mac - 1` / `- 2`). The root-cause analysis below is kept for reference.
+**Status:** `[RESOLVED]` on physical hardware (v0.6 through v0.8-1-beta). Both radios (IPQ5018 2.4 GHz and QCN6122 5 GHz) initialize cleanly in `fw_mem_mode = 2` with the `0:ART`-derived `board-2.bin` files, matching stock TX power (`26.00 dBm` on 5 GHz HE80) and factory MAC offsets (`label_mac - 1` / `- 2`). The root-cause analysis below is kept for reference.
 
 ### 2.1. Root cause of the QMI board-file fetch `-12` (`-ENOMEM`) error (`[VERIFIED]`)
 
@@ -40,7 +40,7 @@ In builds v0.1 through v0.5, both radios reached the QMI board-data request stag
 3. **Selector format and TLV structure required by `ath11k` (`core.c`):**
    - From the OEM FIT DTB (`ax23-oem-fit.dts`), the vendor QSDK `cnss2` driver defines `qcom,board_id = <0x24>` (decimal `36`) for IPQ5018 and `qcom,board_id = <0x60>` (decimal `96`) for QCN6122. In contrast, OpenWrt's `ath11k` queries the silicon OTP `board_id` over QMI (`255` / `0xff` when unprogrammed) and formats the lookup string in decimal (`qmi-board-id=%d`).
    - `ath11k_core_parse_bd_ie_board()` requires a 20-byte padded header (`"QCA-ATH11K-BOARD\0\0\0\0"`), unpadded `strlen(boardname)` in `ATH11K_BD_IE_BOARD_NAME`, and **one separate outer `ATH11K_BD_IE_BOARD` TLV per selector name** (because the parser executes `goto out;` on the first `ATH11K_BD_IE_BOARD_NAME` mismatch inside an outer IE).
-   - **Resolution in `v0.6` through `v0.7-4` (`[RESOLVED]` on physical hardware):** Patch `0015` adds `package/firmware/ipq-wifi-tplink-archer-ax23-v2` to `DEVICE_PACKAGES`, and `board2-builder-fixed.py` packages the 128 KiB BDFs into validated `board-2.bin` containers covering both `qmi-board-id=255` and `qmi-board-id=36` (IPQ5018) / `96` (QCN6122). Both files (`f4fa2571...` and `eaed9cac...`) were verified in the compiled rootfs and validated on physical hardware with both radios bringing up live Wi-Fi 6 APs at full factory TX power (`26 dBm` on 5 GHz).
+   - **Resolution (v0.6 through v0.8-1-beta, `[RESOLVED]` on physical hardware):** Patch `0015` adds `package/firmware/ipq-wifi-tplink-archer-ax23-v2` to `DEVICE_PACKAGES`, and `board2-builder-fixed.py` packages the 128 KiB BDFs into validated `board-2.bin` containers covering both `qmi-board-id=255` and `qmi-board-id=36` (IPQ5018) / `96` (QCN6122). Both files (`f4fa2571...` and `eaed9cac...`) were verified in the compiled rootfs and validated on physical hardware with both radios bringing up live Wi-Fi 6 APs at full factory TX power (26 dBm on 5 GHz).
 
 ### 2.2. Factory `0:ART` calibration vs. OEM rootfs `bdwlan.b24`/`b60`, and why `ath11k_remove_regdomain` must not run (`[VERIFIED]`)
 
@@ -56,11 +56,11 @@ Byte-by-byte comparison between the physical `0:ART` slices and the OEM rootfs r
    ```
    - In unpatched OpenWrt, calling `ath11k_remove_regdomain` without a `$target` argument caused `hexdump` to read empty `stdin`, matching `"" == ""` on all four loop offsets and overwriting `0x458` (`0xaff9` -> `0x0000` on 2.4 GHz) and `0x5a8` (`0x00e1` -> `0x0000` on 5 GHz) while corrupting the BDF checksum at `0x0a`.
    - Furthermore, the OEM `/lib/read_caldata_to_fs.sh` script extracts `0:ART` at `+4096` (`0x1000`) and `+157696` (`0x26800`) directly with `dd` and never zeroes any regdomain offset.
-   - **Resolution in `v0.6-wifi-integration`:** Patch `0001` (`11-ath11k-caldata`) no longer calls `ath11k_remove_regdomain` on `tplink,archer-ax23-v2`, and patch `0014` fixes the missing default `$target` in `caldata.sh`.
+   - **Resolution (since v0.6):** Patch `0001` (`11-ath11k-caldata`) does not call `ath11k_remove_regdomain` on `tplink,archer-ax23-v2`, and patch `0014` fixes the missing default `$target` in `caldata.sh`.
 
 ### 2.3. Live OEM firmware Wi-Fi baseline from physical hardware (`[VERIFIED]`)
 
-Direct shell inspection (`dmesg` and `iwconfig ath0 ath1`) on a physical Archer AX23 v2 running stock firmware confirms the reference behavior that `v0.6-wifi-integration` matches:
+Direct shell inspection (`dmesg` and `iwconfig ath0 ath1`) on a physical Archer AX23 v2 running stock firmware established the reference behavior verified from v0.6 onward:
 
 1. **MAC derivation (`label_mac - 1` / `label_mac - 2`) and radio initialization order:**
    - Base label MAC (`tp_data/default-mac`): `EC:B9:31:xx:xx:54` (default SSID suffix `_B854`).
@@ -76,7 +76,7 @@ Direct shell inspection (`dmesg` and `iwconfig ath0 ath1`) on a physical Archer 
 3. **Reference TX power and BDF noise floor (`iwconfig ath0` / `iwconfig ath1`):**
    - `ath0` (2.4 GHz, channel 9 / `2.452 GHz`, HE40 `573.5 Mb/s`): **`Tx-Power: 24 dBm`**, **`Noise level: -101 dBm (BDF averaged NF value in dBm)`**.
    - `ath1` (5 GHz, channel 149 / `5.745 GHz`, HE80 `1.201 Gb/s`): **`Tx-Power: 26 dBm`**, **`Noise level: -97 dBm (BDF averaged NF value in dBm)`**.
-   - These figures provide the exact hardware baseline to verify that `v0.6-wifi-integration` (using the `0:ART`-derived `board-2.bin` files) does not hit the `13 dBm` fallback cap observed when uncalibrated zero-filled `bdwlan` templates are used with `WLAN.HK.2.7.0.1-01744`.
+   - These figures gave the hardware baseline confirming that OpenWrt builds from v0.6 onward (using the `0:ART`-derived `board-2.bin` files) match stock 26 dBm on 5 GHz instead of hitting the 13 dBm fallback cap seen with uncalibrated zero-filled `bdwlan` templates under `WLAN.HK.2.7.0.1-01744`.
 
 ### 2.4. High-rate 5 GHz TX `-ENOSPC` (`-28`) bursts and PR #7 instrumentation (`0026` / `0027`)
 
@@ -190,10 +190,14 @@ Optional future work, not a blocker: formal multi-client throughput under load (
 
 ## 7. GPL source completeness: `qca-ssdk` kernel module
 
-`[OPEN]` The vendor GPL archive provides source for most components, but `qca-ssdk`
-is delivered as a precompiled binary object in some tarballs. The analysis in this
-repository was derived through disassembly of the binary kernel module and
-cross-referencing with open drivers.
+`[VERIFIED]` Two versions of the vendor `qca-ssdk.ko` kernel module (both declaring `license=Dual BSD/GPL` in `.modinfo`) were extracted from official TP-Link firmware images:
+
+| Firmware | `qca-ssdk.ko` SHA-256 | Size |
+|---|---|---|
+| 1.0.1 (Build 20241108 rel.47561) | `6751d953ca620fff740ce5bd4110c8582bf71ccc867d810f27145ceeeb30e143` | 1,326,116 bytes |
+| 1.1.2 (Build 20250814 rel.14122) | `ae465c568e64099df1304183883c5c6e0b4da13eb357a6370819704a6bb70f96` | 1,330,052 bytes |
+
+TP-Link's `GPL_AX23v2.tar.gz` archive includes the package Makefile (`Iplatform/openwrt/package/qca-ssdk/Makefile`) pointing to `qca/src/qca-ssdk/`, but omits that source directory (`qca/src/` contains only `linux-4.4`, `lk-af`, and `u-boot-2016`). Comparing the 1.0.1 and 1.1.2 `.ko` binaries shows that all RTL8367-related code and symbols are byte-identical between the two releases (the ~3.9 KiB difference is unrelated RTL8221/RTL8226 PHY code and timestamps). Because `Dual BSD/GPL` permits BSD redistribution without source disclosure, this is recorded as a factual build-tree observation rather than a GPL violation claim. The analysis in `docs/RESEARCH.md` comes from disassembling the binary module and cross-referencing open drivers.
 
 ## 8. Switch driver patch set used in this project (PR #19644)
 
@@ -228,8 +232,11 @@ generic forced-mode path in `rtl8365mb_ext_config_forcemode()`. Heavy-load testi
 interface CRC/FIFO/drop errors on the 2.5G trunk, and patch 0024 (`0958a-net-stmmac-dwmac1000-keep-PAUSE-frames-out-of-the-receive-path.patch`)
 eliminated the cosmetic `non-realtek ethertype 0x8808` PAUSE-frame log warnings under high wired/Wi-Fi throughput.
 
-## 11. Wired-only NSS limitations on the `nss` branch
+## 11. Wired-only NSS limitations and v0.8.1 Wi-Fi NSS research (`nss` branch)
 
-- **5 GHz WAN ceiling while `wifi_offload=0` (`[VERIFIED]`):** On the current wired-only `nss` builds (v0.8-beta and v0.8-1-beta), `nss-tools` disables Software Flow Offloading and Packet Steering so ECM owns the wired data path. Because Wi-Fi stays on the host CPU (`wifi_offload=0`), 96% of `NET_RX` softirqs land on CPU0 and 5 GHz WAN throughput caps around 120-160 Mbps (while wired NAT reaches 936/964 Mbps on 1 Gbps fiber). Lifting this ceiling is the goal of v0.8.1 Wi-Fi NSS offload (Issue #10, `v0.8.1-refb-ramtest-1`).
+- **5 GHz WAN ceiling while `wifi_offload=0` (`[VERIFIED]`):** On the current wired-only `nss` builds (v0.8-beta and v0.8-1-beta), `nss-tools` disables Software Flow Offloading and Packet Steering so ECM owns the wired data path. Because Wi-Fi stays on the host CPU (`wifi_offload=0`), 96% of `NET_RX` softirqs land on CPU0 and 5 GHz WAN throughput caps around 120-160 Mbps (while wired NAT reaches 936/964 Mbps on 1 Gbps fiber). Lifting this ceiling is the goal of v0.8.1 Wi-Fi NSS offload (Issue #10).
 - **`coherent_pool=2M` is mandatory (`[VERIFIED]`):** Hardware testing in v0.8-rc0 proved that shrinking `coherent_pool` to `512K` causes Q6 boot failure (`dma_alloc_coherent` `-12` in `mdt_loader`). Keep `coherent_pool=2M` in `bootargs-append`.
-- **Experimental v0.8.1 RAM-test image (`[OPEN]`):** `v0.8.1-refb-ramtest-1` (`wcss-sec-pil` + `ath11k` NSS) is strictly a UART + TFTP RAM-only test image with read-only NAND DTB and LuCI removed; it has passed offline gates and is awaiting hardware validation by Veraxis before any Wi-Fi offload changes land on `nss`.
+- **v0.8.1 RAM-test progress and AX23 v2 reset loop (`[OPEN]`):**
+  - Veraxis's UART + TFTP run of `v0.8.1-refb-ramtest-1` on AX21 v5 (family D) booted `qcom_q6v5_wcss_sec` + Candidate A 48 MiB DT + wired NSS + both `ath11k` radios with 54.6 MiB `MemAvailable` (`wifi_offload=0`, APs disabled), but `/etc/init.d/nss` auto-loaded `ath11k` during boot, so true pre-`ath11k` M1 and verbose `debug_mask=0x61` QMI traces were missed. Do not reuse `v0.8.1-refb-ramtest-1` for M1.
+  - A local squashfs trial (`v0.8.1-alpha1`) with `Keep settings` (APs enabled) on the owner's UART-less AX23 v2 (family C) hit a reproducible ~17-20 s reset loop and was recovered via stock TP-Link HTTP recovery. Offline source/config inspection ruled out switch driver diffs, `CONFIG_NET_DSA_REALTEK_SMI=y`, and `42-dsa-rtl8365mb` boot timing; `wcss-sec-pil` / QSEE / AP startup remains open pending an AX23 v2 UART trace. Do not place `ramoops` at `0x4a600000` on this platform (it lies inside the historical 4 MiB `tz_apps@4a400000` range).
+  - The Stage 4a manual-activation RAM-only image `v0.8.1-refb-ramtest-2` (`d1f22f4d`, 22/22 offline gates PASS, read-only NAND DTB, no installable image) is now published awaiting UART + TFTP validation before any Wi-Fi offload changes land on `nss`.

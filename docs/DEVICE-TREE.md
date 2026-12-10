@@ -27,10 +27,11 @@ Neither reference device is identical to the AX23 v2, both required adaptation, 
 a straight copy. Where a value was copied from a reference rather than derived from
 this device's own OEM data, that is noted below.
 
-Note: the AX55 v1 reference is on the switch's "family C" (RTL8367S), not "family D"
-(RTL8367S-VB) like the AX23 v2, see the Switch node section below. The SGMII/SerDes
-binding pattern was still usable as a template, but the family-specific driver logic
-is not shared between the two boards' patch sets.
+Note: the AX55 v1 reference uses the switch's "family C" (RTL8367S, `0x6367`), while
+retail AX23 v2 / AX21 v5 batches ship with either family C (RTL8367S) or family D
+(RTL8367S-VB, `0x6642`); see the Switch node section below. The SGMII/SerDes binding
+pattern was usable as a template for both, while family-D driver support is added by
+the carried `777-01` through `777-10` patch set.
 
 ## Memory and bootargs
 
@@ -92,7 +93,7 @@ This measurement is corroborated by two further points:
   `MODE_EXT_HSGMII` with `PORT_SPEED_2500M` for this same link, and prints
   `"Set RTL8367S SGMII 2.5Gbps"` during bring-up.
 
-**Hardware validation:** On physical hardware running OpenWrt, the CPU link comes up cleanly at 2.5 Gbps (`Link is Up - 2.5Gbps/Full - flow control rx/tx`). Subsequent testing through v0.5 confirmed `br-lan` membership and LAN-to-LAN forwarding (v0.3), physical WAN Gigabit negotiation and external connectivity from the router (v0.4-2 / v0.4-3), and cold-boot 2.5G trunk lock (3/3 cold boots, 2/2 soft reboots) plus LAN-to-WAN client NAT forwarding with DHCP at 444.95 Mbps down / 100.35 Mbps up (`[REPORTED]` in v0.5 by Veraxis).
+**Hardware validation:** On physical hardware running OpenWrt, the CPU link comes up cleanly at 2.5 Gbps (`Link is Up - 2.5Gbps/Full - flow control rx/tx`). Subsequent testing through v0.8-1-beta confirmed `br-lan` membership and LAN-to-LAN forwarding (v0.3), physical WAN Gigabit negotiation (v0.4-2 / v0.4-3), cold-boot 2.5G trunk lock (3/3 cold boots, 2/2 soft reboots in v0.5), IEEE 802.3x PAUSE filtering (patch `0024` in v0.7-4), and 936/964 Mbps wired NAT with NSS (`rtl8365mb-8021q` + patch `783`, Veraxis on AX21 v5, v0.8-beta).
 
 ### Switch node
 
@@ -139,7 +140,7 @@ adopted (replacing an earlier, less complete v1 revision of eight patches).
   `-12`) because no `board-2.bin` package was installed in the rootfs (`[VERIFIED]`). Build
   `v0.6` added `ipq-wifi-tplink_archer-ax23-v2` (`0015`) and low-memory `ath11k` / Q6
   recovery patches (`0007`-`0016`); dual-radio Wi-Fi 6 operation (both 2.4 GHz and 5 GHz
-  APs at factory TX power) is `[VERIFIED]` on physical hardware through `v0.7-4`. See
+  APs at factory TX power) is `[VERIFIED]` on physical hardware through v0.8-1-beta. See
   [`KNOWN-ISSUES.md`](KNOWN-ISSUES.md) Section 2 and [`TESTING.md`](TESTING.md).
 
 ## NAND and boot slot selection
@@ -163,9 +164,11 @@ adopted (replacing an earlier, less complete v1 revision of eight patches).
 Several items previously tracked as open DTS questions have been resolved through
 hardware testing and forensics:
 
-- **LED polarity:** Resolved. Live stock device tree reads confirmed all 7 LED nodes
-  use `GPIO_ACTIVE_HIGH`. Polarity and `netdev` link/activity triggers were confirmed
-  on physical hardware (v0.4/v0.4-2).
+- **LED polarity and triggers:** Resolved. Live stock device tree reads confirmed all 7 LED nodes
+  use `GPIO_ACTIVE_HIGH` (validated in v0.4). By v0.7-4, triggers moved to `kmod-ledtrig-network`
+  (`lan(link)` on `lan1`-`lan4`, patch `0025`), `ax23-radio` OF-aliases for 2.4/5 GHz Wi-Fi
+  (patch `0022`), and 3-state event-driven `ax23-wan-led` hotplug for `white:wan`/`amber:wan`
+  (patch `0023`).
 - **Factory MAC source:** Resolved. Reversing `appsbl.bin` confirmed ART contains no MAC
   data on this platform. The 6-byte factory MAC is read from `/tmp/tp_data/default-mac`
   and validated on physical hardware (v0.4-3).
@@ -176,7 +179,7 @@ hardware testing and forensics:
   2/2 soft reboots clean after the UNIPHY PCS preconfiguration (patch `0006`).
   See [`TESTING.md`](TESTING.md).
 
-- **Dual-radio Wi-Fi 6 bring-up:** Resolved in `v0.6` and validated through `v0.7-4`
+- **Dual-radio Wi-Fi 6 bring-up:** Resolved in v0.6 and validated through v0.8-1-beta
   on physical hardware (IPQ5018 2.4 GHz + QCN6122 5 GHz, `0:ART`-derived `board-2.bin`,
   low-memory `ath11k` rings, and Q6 multi-PD recovery).
 - **Persistent NAND installation and A/B `sysupgrade`:** Resolved in `v0.7` (`patches/0021`
@@ -189,5 +192,5 @@ hardware testing and forensics:
   family D (AX21 v5, 936/964 Mbps on 1 Gbps fiber).
 
 **Remaining open items:**
-- v0.8.1 Wi-Fi NSS offload (`wcss-sec-pil` / `ath11k` / `wifili`, tracked in Issue #10 and `v0.8.1-refb-ramtest-1`).
+- v0.8.1 Wi-Fi NSS offload (`wcss-sec-pil` / `ath11k` / `wifili`, tracked in Issue #10; `v0.8.1-refb-ramtest-2` published awaiting UART + TFTP validation).
 - Upstream OpenWrt mainline PR preparation from non-NSS `main` once upstream dependencies align.

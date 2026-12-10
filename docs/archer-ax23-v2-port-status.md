@@ -1,7 +1,7 @@
 # TP-Link Archer AX23 v2 - OpenWrt port status
 
 Status document for the `tplink_archer-ax23-v2` device (target `qualcommax/ipq50xx`).
-Snapshot date: 2026-10-17. Historical post-snapshot updates through 2026-11-30; for current status on `main` (v0.7-4 + PR #7) and the `nss` branch (v0.8-beta / v0.8-1-beta / v0.8.1-refb-ramtest-1), see [`README.md`](../README.md) and [`TESTING.md`](TESTING.md).
+Snapshot date: 2026-10-17. Historical post-snapshot updates through 2026-11-30; for current status on `main` (v0.7-4 + PR #7) and the `nss` branch (v0.8-beta / v0.8-1-beta / v0.8.1 RAM-test), see [`README.md`](../README.md) and [`TESTING.md`](TESTING.md).
 
 > **Snapshot status on 2026-10-17:** a functional boot on physical hardware had not yet been demonstrated.
 > The original audit below records the state on that date. Later hardware results
