@@ -17,6 +17,7 @@ Rules: missing data is reported as UNAVAILABLE/UNKNOWN, never inferred. Values
 are labelled "measured" only when read from a log line that printed them.
 """
 import json
+import ipaddress
 import re
 import statistics
 import subprocess
@@ -25,16 +26,24 @@ from pathlib import Path
 
 MAC = re.compile(r"\b([0-9a-fA-F]{1,2}:){5}[0-9a-fA-F]{1,2}\b")
 IPV4 = re.compile(r"\b(?!0\.0\.0\.0\b)(\d{1,3}\.){3}\d{1,3}\b")
-IPV6 = re.compile(r"\b(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{1,4}\b")
+IPV6_CANDIDATE = re.compile(r"(?<![A-Za-z0-9_])[0-9a-fA-F:.]*:[0-9a-fA-F:.]+(?:%[A-Za-z0-9_.-]+)?(?![A-Za-z0-9_])")
 SECRET = re.compile(r"^(\s*\S*\.(?:ssid|key|password|sae_password|wpa_psk|auth_secret)\s*[=:]\s*).*$", re.I | re.M)
 TS = re.compile(r"^\[\s*(\d+\.\d+)\]\s*")
 ATH = re.compile(r"ath11k (\S+): (.*)$")
 
 
 def redact(text):
+    def mask_ipv6(match):
+        candidate = match.group(0)
+        try:
+            ipaddress.IPv6Address(candidate)
+        except ValueError:
+            return candidate
+        return "<IPv6>"
+
     text = SECRET.sub(r"\1<redacted>", text)
     text = MAC.sub("xx:xx:xx:xx:xx:xx", text)
-    text = IPV6.sub("x:x::x", text)
+    text = IPV6_CANDIDATE.sub(mask_ipv6, text)
     return IPV4.sub("x.x.x.x", text)
 
 

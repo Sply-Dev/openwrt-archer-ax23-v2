@@ -171,10 +171,13 @@ class ValidateShell(unittest.TestCase):
 
 class Report(unittest.TestCase):
     def test_redact(self):
-        t = "mac 00:11:22:33:44:55 ip 192.168.1.10 v6 2001:db8:1:2::5\nwireless.default_radio0.key=secret\nwireless.x.ssid=Home\n"
+        t = ("mac 00:11:22:33:44:55 ip 192.168.1.10 v6 2001:db8:1:2::5\n"
+             "route fe80::/64 global 2001:db8:abcd::/64 scoped fe80::1%wlan0 mapped ::ffff:192.0.2.1\n"
+             "wireless.default_radio0.key=secret\nwireless.x.ssid=Home\n")
         r = R.redact(t)
-        for s in ("00:11:22", "192.168.1.10", "2001:db8", "secret", "Home"):
+        for s in ("00:11:22", "192.168.1.10", "2001:db8", "fe80::", "::ffff", "secret", "Home"):
             self.assertNotIn(s, r)
+        self.assertEqual(r.count("<IPv6>"), 5)
 
     def test_qmi_run3_pass(self):
         rows, fails = R.qmi_check(RUN3, DTS)
