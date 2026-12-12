@@ -5,6 +5,9 @@ Subcommands (all read files only, never contact a router):
   uart LOG              structure a RAM-test UART log: stages, memory, QMI, radios
   qmi LOG DTS           check every logged QMI segment against the DTS reservations
   memory CSV            classify a soak CSV from `ax23-validate.sh soak`
+  memtrace CSV [TOL]    classify an idle/burst/idle series from `ax23-memtrace.sh sample`
+  memdelta LOG          meminfo deltas between dumps of a console log, unclassified remainder
+  r1compare OFF ON      ramtest-3 R1 OFF/ON evidence dirs: throughput, latency, memory, CPU, stability
   bench DIR             median/range/outliers of ax23-ab-client.py summaries
   offload BEFORE AFTER  counter deltas between two `ax23-validate.sh E` snapshots
   report DIR            Markdown report over every *.txt/*.csv/*.log in DIR
@@ -351,6 +354,252 @@ def cmd_offload(args):
     return 0 if v == "ACCELERATED" else (2 if v == "UNKNOWN" else 1)
 
 
+# ------------------------------------------------------------------ memtrace / memdelta
+UNTRACKED_SUB = ("MemFree", "Cached", "Buffers", "AnonPages", "Slab", "KernelStack", "PageTables", "VmallocUsed", "Percpu")
+DELTA_KEYS = ("MemAvailable", "MemFree", "untracked", "Slab", "SReclaimable", "SUnreclaim", "AnonPages", "Shmem",
+              "KernelStack", "VmallocUsed")
+
+
+def untracked(v):
+    """Pages owned by the kernel that meminfo does not classify (page-backed skbs, page_pool, alloc_page)."""
+    if "MemTotal" not in v or any(k not in v for k in UNTRACKED_SUB if k != "Buffers"):
+        return None
+    return v["MemTotal"] - sum(v.get(k, 0) for k in UNTRACKED_SUB)
+
+
+def cmd_memdelta(args):
+    """Deltas between consecutive /proc/meminfo dumps of a UART/console log, with the unclassified remainder."""
+    blocks, cur, ctx = [], None, ""
+    for n, raw in enumerate(Path(args[0]).read_text(errors="replace").splitlines(), 1):
+        line = raw.rstrip("\r")
+        if line.startswith("root@") and "#" in line:
+            ctx = line.split("#", 1)[1].strip()
+        m = re.match(r"^\s*(\w[\w()]*):\s+(\d+) kB$", line)
+        if not m:
+            continue
+        if m.group(1) == "MemTotal":
+            cur = {"line": n, "command": ctx, "v": {}}
+            blocks.append(cur)
+        if cur is not None:
+            cur["v"][m.group(1)] = int(m.group(2))
+    if len(blocks) < 2:
+        print("UNKNOWN: fewer than two meminfo dumps")
+        return 2
+    for b in blocks:
+        b["v"]["untracked"] = untracked(b["v"])
+    print("| dump (line) | " + " | ".join(DELTA_KEYS) + " |")
+    print("|---|" + "---|" * len(DELTA_KEYS))
+    for b in blocks:
+        print(f"| {b['line']} | " + " | ".join('n/a' if b['v'].get(k) is None else str(b['v'][k]) for k in DELTA_KEYS) + " |")
+    for a, b in zip(blocks, blocks[1:]):
+        d = {k: (b["v"][k] - a["v"][k]) if a["v"].get(k) is not None and b["v"].get(k) is not None else None
+             for k in DELTA_KEYS}
+        print(f"\nDELTA line {a['line']} -> {b['line']} (kB, measured inputs):")
+        for k in DELTA_KEYS:
+            print(f"  {k}: {'n/a' if d[k] is None else f'{d[k]:+d}'}")
+        if d["MemFree"] is not None and d["untracked"] is not None and d["MemFree"] < 0:
+            share = 100.0 * d["untracked"] / -d["MemFree"]
+            print(f"  unclassified share of the MemFree drop: {share:.0f}% "
+                  "(page-backed buffers outside slab/anon/cache: candidate pools, not a leak verdict)")
+    return 0
+
+
+def _segments(rows):
+    segs = []
+    for r in rows:
+        if not segs or segs[-1]["phase"] != r["phase"]:
+            segs.append({"phase": r["phase"], "rows": []})
+        segs[-1]["rows"].append(r)
+    return segs
+
+
+def _tail_median(seg, key):
+    vals = []
+    for r in seg["rows"][-max(1, len(seg["rows"]) // 3):]:
+        try:
+            vals.append(float(r[key]))
+        except (KeyError, TypeError, ValueError):
+            pass
+    return statistics.median(vals) if vals else None
+
+
+def cmd_memtrace(args):
+    """Classify a load/recovery series from `ax23-memtrace.sh sample` (phases idle0, burstN, idleN)."""
+    lines = Path(args[0]).read_text(errors="replace").splitlines()
+    try:
+        start = next(i for i, l in enumerate(lines) if l.startswith("uptime_s,phase,"))
+    except StopIteration:
+        print("UNKNOWN: no memtrace header")
+        return 2
+    hdr = lines[start].split(",")
+    rows = [dict(zip(hdr, l.split(","))) for l in lines[start + 1:] if l and l[0].isdigit() and len(l.split(",")) == len(hdr)]
+    segs = _segments(rows)
+    idles = [s for s in segs if s["phase"].startswith("idle")]
+    keys = ("MemAvailable", "untracked_kB", "nss_pool_kB", "Slab", "SUnreclaim", "SReclaimable", "AnonPages", "Shmem",
+            "conntrack", "free_o8_up")
+    print(f"samples={len(rows)} phases={' '.join(s['phase'] for s in segs)}")
+    print("| phase | n | " + " | ".join(keys) + " |")
+    print("|---|---|" + "---|" * len(keys))
+    for s in segs:
+        print(f"| {s['phase']} | {len(s['rows'])} | " + " | ".join(
+            "n/a" if _tail_median(s, k) is None else f"{_tail_median(s, k):.0f}" for k in keys) + " |")
+    stops = [l for l in lines if l.startswith("STOP:")]
+    if stops:
+        print("VERDICT: STOPPED: " + stops[-1])
+        return 1
+    avail = [_tail_median(s, "MemAvailable") for s in idles]
+    if len(idles) < 3 or any(a is None for a in avail):
+        print("VERDICT: INSUFFICIENT: need idle0 plus at least two post-burst idle phases")
+        return 2
+    steps = [b - a for a, b in zip(avail, avail[1:])]
+    print("idle-to-idle MemAvailable steps (kB): " + ", ".join(f"{x:+.0f}" for x in steps))
+    tol = float(args[1]) if len(args) > 1 else 1024.0
+    first, later = steps[0], steps[1:]
+
+    def attrib(a, b):
+        out = []
+        for k in ("untracked_kB", "nss_pool_kB", "Slab", "SUnreclaim", "SReclaimable", "AnonPages", "Shmem"):
+            x, y = _tail_median(a, k), _tail_median(b, k)
+            if x is not None and y is not None:
+                out.append(f"{k} {y - x:+.0f}")
+        return ", ".join(out)
+
+    if len(later) >= 2 and all(x < -tol for x in later):
+        verdict = f"LEAK-SUSPECT: MemAvailable keeps falling after every cycle (median {statistics.median(later):+.0f} kB/cycle)"
+        rc = 1
+    elif first < -tol and all(abs(x) <= tol for x in later):
+        verdict = f"RETAINED-POOL: one-time {first:+.0f} kB after the first burst, flat (|step| <= {tol:.0f}) afterwards"
+        rc = 0
+    elif all(abs(x) <= tol for x in steps):
+        verdict = "RECOVERED: idle MemAvailable returns within tolerance after each burst"
+        rc = 0
+    else:
+        verdict = "MIXED: steps do not fit a pool or a steady leak; extend the series"
+        rc = 2
+    print("VERDICT: " + verdict)
+    print("first-cycle attribution (kB, tail medians): " + attrib(idles[0], idles[1]))
+    print("last-cycle attribution (kB, tail medians): " + attrib(idles[-2], idles[-1]))
+    return rc
+
+
+# ------------------------------------------------------------------ r1compare
+STABILITY = {
+    "oops/BUG": re.compile(r"Internal error: Oops|\bBUG: |Kernel panic"),
+    "WARNING": re.compile(r"\bWARNING: CPU: |------------\[ cut here \]"),
+    "firmware crash/recovery": re.compile(r"firmware crashed|start recovery|recovery started|wdog bite|q6v5 fatal error", re.I),
+    "OOM/alloc failure": re.compile(r"Out of memory|oom-kill|page allocation failure", re.I),
+    "NSS errors": re.compile(r"nss.*(timeout|timed out|failed|error)|nbuf_alloc_errors = [1-9]", re.I),
+    "TX resource errors": re.compile(r"\b(full|dma_fail|fifo_full|invalid_release|unknown_fw|unknown_non_fw)=[1-9]"),
+}
+
+
+def _evidence(root):
+    """Collect one side's evidence directory: bench summaries, memtrace CSVs, E snapshots, logs."""
+    ev = {"bench": {}, "memtrace": [], "offload": [], "stability": {k: 0 for k in STABILITY}, "files": 0}
+    for f in sorted(Path(root).rglob("*")):
+        if not f.is_file():
+            continue
+        if f.name.endswith("-summary.json"):
+            d = json.loads(f.read_text())
+            p = d.get("parameters", {})
+            if d.get("iperf_exit") == 0 and not d.get("iperf_error") and d.get("receiver_goodput_mbps") is not None:
+                key = f"{p.get('path')} s{p.get('streams')} {'down' if p.get('reverse') else 'up'}" + \
+                      (f" udp{p.get('udp_bps')}" if p.get("udp_bps") else "") + (f" v{p.get('family')}" if p.get("family") else "")
+                ev["bench"].setdefault(key, []).append(d)
+            ev["files"] += 1
+            continue
+        if f.suffix not in (".txt", ".log", ".csv"):
+            continue
+        ev["files"] += 1
+        text = f.read_text(errors="replace")
+        if text.startswith("uptime_s,phase,"):
+            ev["memtrace"].append(text)
+        for k, rx in STABILITY.items():
+            ev["stability"][k] += len(rx.findall(text))
+    for b in sorted(Path(root).rglob("*before*.txt")):
+        a = b.with_name(b.name.replace("before", "after"))
+        if a.exists():
+            v, why, _ = offload_verdict(b.read_text(errors="replace"), a.read_text(errors="replace"))
+            ev["offload"].append(f"{b.stem}: {v}")
+    return ev
+
+
+def _mem_summary(texts):
+    rows = []
+    for t in texts:
+        lines = t.splitlines()
+        hdr = lines[0].split(",")
+        rows += [dict(zip(hdr, l.split(","))) for l in lines[1:] if l and l[0].isdigit() and len(l.split(",")) == len(hdr)]
+    if not rows:
+        return None
+    num = lambda r, k: float(r[k]) if r.get(k) not in (None, "") else None
+    avail = [num(r, "MemAvailable") for r in rows if num(r, "MemAvailable") is not None]
+    out = {"samples": len(rows), "min_avail": min(avail) if avail else None,
+           "max_untracked": max((num(r, "untracked_kB") or 0) for r in rows)}
+    burst = [r for r in rows if not r["phase"].startswith("idle")] or rows
+    for c in ("cpu0", "cpu1"):
+        b = [num(r, f"{c}_busy") for r in burst]
+        t = [num(r, f"{c}_total") for r in burst]
+        if len(b) >= 2 and None not in (b[0], b[-1], t[0], t[-1]) and t[-1] > t[0]:
+            out[f"{c}_busy_pct"] = 100.0 * (b[-1] - b[0]) / (t[-1] - t[0])
+    n0 = [num(r, "net_rx_cpu0") for r in burst]
+    n1 = [num(r, "net_rx_cpu1") for r in burst]
+    if len(n0) >= 2 and None not in (n0[0], n0[-1], n1[0], n1[-1]):
+        d0, d1 = n0[-1] - n0[0], n1[-1] - n1[0]
+        out["net_rx_cpu0_share"] = 100.0 * d0 / (d0 + d1) if d0 + d1 > 0 else None
+    return out
+
+
+def cmd_r1compare(args):
+    """OFF vs ON evidence directories -> one Markdown comparison; never a pass/fail on its own."""
+    off, on = _evidence(args[0]), _evidence(args[1])
+    if not off["files"] or not on["files"]:
+        print("UNKNOWN: an evidence directory is empty")
+        return 2
+    fmt = lambda x, u="": "n/a" if x is None else (f"{x:.1f}{u}" if isinstance(x, float) else f"{x}{u}")
+    out = ["# ramtest-3 R1 OFF/ON comparison (offline, from captured evidence)", "",
+           f"OFF: `{args[0]}` ({off['files']} files) | ON: `{args[1]}` ({on['files']} files)", "",
+           "## Throughput and loaded latency (receiver goodput median over valid runs)", "",
+           "| condition | OFF n | OFF Mbit/s | ON n | ON Mbit/s | change | OFF p95 ms | ON p95 ms |", "|---|---|---|---|---|---|---|---|"]
+    for key in sorted(set(off["bench"]) | set(on["bench"])):
+        cells = []
+        for side in (off, on):
+            runs = side["bench"].get(key, [])
+            g = [r["receiver_goodput_mbps"] for r in runs]
+            p95 = [r.get("loaded_latency", {}).get("p95_ms") for r in runs]
+            p95 = [x for x in p95 if x is not None]
+            cells.append((len(g), statistics.median(g) if len(g) >= 3 else None, statistics.median(p95) if len(p95) >= 3 else None))
+        ch = f"{100.0 * (cells[1][1] - cells[0][1]) / cells[0][1]:+.1f}%" if cells[0][1] and cells[1][1] else "INSUFFICIENT (<3 runs)"
+        out.append(f"| {key} | {cells[0][0]} | {fmt(cells[0][1])} | {cells[1][0]} | {fmt(cells[1][1])} | {ch} | {fmt(cells[0][2])} | {fmt(cells[1][2])} |")
+    if not (off["bench"] or on["bench"]):
+        out.append("| (no *-summary.json) | | | | | INSUFFICIENT | | |")
+    mo, mn = _mem_summary(off["memtrace"]), _mem_summary(on["memtrace"])
+    out += ["", "## Memory and CPU (ax23-memtrace.sh series; CPU over non-idle phases)", "",
+            "| metric | OFF | ON |", "|---|---|---|"]
+    for k, label, u in (("samples", "samples", ""), ("min_avail", "minimum MemAvailable", " kB"),
+                        ("max_untracked", "max unclassified kernel pages", " kB"), ("cpu0_busy_pct", "CPU0 busy", " %"),
+                        ("cpu1_busy_pct", "CPU1 busy", " %"), ("net_rx_cpu0_share", "NET_RX share on CPU0", " %")):
+        out.append(f"| {label} | {fmt((mo or {}).get(k), u)} | {fmt((mn or {}).get(k), u)} |")
+    out += ["", "## Acceleration evidence (E snapshot pairs *before*/*after*)", "",
+            f"- OFF: {', '.join(off['offload']) or 'no snapshot pairs'}",
+            f"- ON: {', '.join(on['offload']) or 'no snapshot pairs'}",
+            "- Snapshot counters cannot prove flow ownership; ON acceleration needs the per-flow ECM rule and byte",
+            "  deltas required by AX23-WIFI-NSS-AB-RUNBOOK.md.", "",
+            "## Stability (matches in every captured .txt/.log/.csv)", "", "| class | OFF | ON |", "|---|---|---|"]
+    for k in STABILITY:
+        out.append(f"| {k} | {off['stability'][k]} | {on['stability'][k]} |")
+    gaps = []
+    if not (mo and mn):
+        gaps.append("memory/CPU series missing on a side")
+    if not any(len(v) >= 3 for v in off["bench"].values()) or not any(len(v) >= 3 for v in on["bench"].values()):
+        gaps.append("fewer than 3 valid runs per condition on a side")
+    if any(on["stability"][k] > off["stability"][k] for k in ("oops/BUG", "firmware crash/recovery", "OOM/alloc failure")):
+        gaps.append("ON shows more critical stability events than OFF: stop rule applies")
+    out += ["", "STATUS: " + ("COMPLETE (comparison only; gates are judged by the runbook)" if not gaps else "INCOMPLETE: " + "; ".join(gaps))]
+    print(redact("\n".join(out)))
+    return 0 if not gaps else 2
+
+
 # ------------------------------------------------------------------ report
 def cmd_report(args):
     root = Path(args[0])
@@ -390,9 +639,11 @@ def cmd_report(args):
 
 
 def main(argv):
-    cmds = {"uart": (cmd_uart, 1), "qmi": (cmd_qmi, 2), "memory": (cmd_memory, 1), "bench": (cmd_bench, 1),
+    cmds = {"uart": (cmd_uart, 1), "qmi": (cmd_qmi, 2), "memory": (cmd_memory, 1), "memtrace": (cmd_memtrace, 1), "memdelta": (cmd_memdelta, 1), "r1compare": (cmd_r1compare, 2), "bench": (cmd_bench, 1),
             "offload": (cmd_offload, 2), "report": (cmd_report, 1),
             "redact": (lambda a: print(redact(Path(a[0]).read_text(errors="replace")), end="") or 0, 1)}
+    if len(argv) >= 2 and argv[1] == "memtrace" and len(argv) == 4:
+        return cmd_memtrace(argv[2:])
     if len(argv) < 2 or argv[1] not in cmds or len(argv) - 2 != cmds[argv[1]][1]:
         print(__doc__, file=sys.stderr)
         return 64
