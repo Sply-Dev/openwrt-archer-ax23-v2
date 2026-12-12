@@ -122,10 +122,25 @@ class Sampler(unittest.TestCase):
                     env={"AX23_MEM_FLOOR_KB": "16384"})
             self.assertEqual(r.returncode, 1)
             self.assertIn("STOP: MemAvailable below 16384", r.stdout)
+        old = "[1.0] page allocation failure: order:3\n"
+        with tempfile.TemporaryDirectory() as td:  # a failure logged before sampling starts does not stop it
+            r = run(shells()[0], tree(Path(td), dmesg=old), "sample", "1", "2")
+            self.assertEqual(r.returncode, 0, r.stdout)
+            self.assertIn("MEMTRACE: 2 samples", r.stdout)
+        with tempfile.TemporaryDirectory() as td:  # a new one during sampling does
+            root = tree(Path(td), dmesg=old)
+            e = dict(os.environ, AX23_STAGE_ROOT=str(root))
+            p = subprocess.Popen(shells()[0] + [str(TRACE), "sample", "1", "8"], stdout=subprocess.PIPE, text=True, env=e)
+            import time
+            time.sleep(1.5)
+            with open(root / "dmesg.txt", "a") as f:
+                f.write("[9.0] kworker invoked oom-killer: gfp_mask=0x0\n")
+            out, _ = p.communicate(timeout=60)
+            self.assertEqual(p.returncode, 1, out)
+            self.assertIn("STOP: new OOM", out)
+            self.assertLess(len(out.splitlines()), 9)
         with tempfile.TemporaryDirectory() as td:
-            r = run(shells()[0], tree(Path(td), dmesg="[1.0] page allocation failure: order:3\n"), "sample", "1", "5")
-            self.assertEqual(r.returncode, 1)
-            self.assertIn("STOP: OOM", r.stdout)
+            self.assertEqual(run(shells()[0], tree(Path(td)), "sample", "1", "7201").returncode, 64)
 
     def test_detail_and_usage(self):
         with tempfile.TemporaryDirectory() as td:
@@ -219,6 +234,20 @@ class R1Compare(unittest.TestCase):
             self.assertIn("| CPU0 busy | 90.0 % | 90.0 % |", r.stdout)
             self.assertIn("| NET_RX share on CPU0 | n/a | n/a |", r.stdout)
             self.assertIn("STATUS: COMPLETE", r.stdout)
+            self.assertNotIn("ACCELERATED", r.stdout)
+
+    def test_snapshot_verdict_never_claims_acceleration(self):
+        with tempfile.TemporaryDirectory() as td:
+            off, on = Path(td) / "off", Path(td) / "on"
+            self.side(off, [100.0, 104.0, 102.0], 46224)
+            self.side(on, [120.0, 118.0, 122.0], 40000)
+            (on / "e-before.txt").write_text("[/sys/kernel/debug/qca-nss-drv/stats/wifili]\nrx_pkts = 10\ntx_pkts = 10\n"
+                                            "[/sys/kernel/debug/ecm/ecm_db/accelerated_count]\n1\n")
+            (on / "e-after.txt").write_text("[/sys/kernel/debug/qca-nss-drv/stats/wifili]\nrx_pkts = 9000\ntx_pkts = 9000\n"
+                                           "[/sys/kernel/debug/ecm/ecm_db/accelerated_count]\n3\n")
+            r = rpt("r1compare", off, on)
+            self.assertNotRegex(r.stdout, r"(?<![+-])ACCELERATED")
+            self.assertIn("(snapshot counters only)", r.stdout)
 
     def test_incomplete_and_stop_rule(self):
         with tempfile.TemporaryDirectory() as td:

@@ -13,6 +13,10 @@
 # nss_pool_kB = nss_skb_count * page size: the NSS empty-buffer pool when the
 # driver backs each empty buffer with its own page (nss_core_alloc_empty_buffer).
 # Analyse with: python3 ax23_report.py memtrace FILE.csv
+# Cost per sample: one pass each over meminfo, buddyinfo, zoneinfo, slabinfo,
+# softirqs, stat and dmesg. COUNT <= 7200 rows (about 2.5 MB if redirected to
+# tmpfs: keep the file small on a 256 MB unit, e.g. 5 s x 400 rows).
+# The OOM stop counts only kernel-log lines that appear after sampling starts.
 # Exit: 0 done, 1 stop condition (MemAvailable floor, OOM), 2 unknown, 64 usage.
 set -u
 ROOT=${AX23_STAGE_ROOT:-}
@@ -53,11 +57,13 @@ cpu_jiffies() { # busy,total per CPU (busy = total - idle - iowait)
 	awk '$1 == "cpu0" || $1 == "cpu1" { t = 0; for (i = 2; i <= NF; i++) t += $i; b[$1] = (t - $5 - $6) "," t }
 		END { printf "%s,%s", (b["cpu0"] == "" ? "," : b["cpu0"]), (b["cpu1"] == "" ? "," : b["cpu1"]) }' "$(p /proc/stat)" 2>/dev/null || printf ',,,'
 }
+oomcount() { klog | grep -Eci 'out of memory|oom-kill|page allocation failure'; }
 phase() { local f=$1 v; v=$(head -c 32 "$f" 2>/dev/null | tr -cd 'A-Za-z0-9._-'); echo "${v:-none}"; }
 
 sample() {
-	local iv=$1 cnt=$2 mark=${3:-/tmp/ax23-mem.phase} floor=${AX23_MEM_FLOOR_KB:-16384} i=0 low=0 m skb a
-	num "$iv" && num "$cnt" && [ "$iv" -ge 1 ] && [ "$cnt" -ge 1 ] && [ "$cnt" -le 100000 ] || usage
+	local iv=$1 cnt=$2 mark=${3:-/tmp/ax23-mem.phase} floor=${AX23_MEM_FLOOR_KB:-16384} i=0 low=0 m skb a oom0
+	num "$iv" && num "$cnt" && [ "$iv" -ge 1 ] && [ "$cnt" -ge 1 ] && [ "$cnt" -le 7200 ] || usage
+	oom0=$(oomcount)
 	echo "$HDR"
 	while [ "$i" -lt "$cnt" ]; do
 		m=$(meminfo_row)
@@ -67,7 +73,7 @@ sample() {
 		a=$(echo "$m" | cut -d, -f3)
 		if num "$a" && [ "$a" -lt "$floor" ]; then low=$((low + 1)); else low=0; fi
 		[ "$low" -ge 3 ] && { echo "STOP: MemAvailable below $floor kB for 3 consecutive samples"; exit 1; }
-		klog | grep -Eqi 'out of memory|oom-kill|page allocation failure' && { echo "STOP: OOM or allocation failure in kernel log"; exit 1; }
+		[ "$(oomcount)" -gt "$oom0" ] && { echo "STOP: new OOM or allocation failure in kernel log"; exit 1; }
 		i=$((i + 1)); [ "$i" -lt "$cnt" ] && sleep "$iv"
 	done
 	echo "MEMTRACE: $cnt samples"

@@ -529,7 +529,9 @@ def _evidence(root):
         a = b.with_name(b.name.replace("before", "after"))
         if a.exists():
             v, why, _ = offload_verdict(b.read_text(errors="replace"), a.read_text(errors="replace"))
-            ev["offload"].append(f"{b.stem}: {v}")
+            # Aggregate snapshot counters show activity, never flow ownership.
+            v = {"ACCELERATED": "WIFILI+ECM-ACTIVITY", "MIXED": "MIXED-ACTIVITY"}.get(v, v)
+            ev["offload"].append(f"{b.stem}: {v} (snapshot counters only)")
     return ev
 
 

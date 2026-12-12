@@ -11,9 +11,12 @@
 # addresses, bridges or nft rules, or writes debugfs. Writes go only to stdout
 # and, for watch, to DIR (default /tmp/ax23-dhcp, at most 6 captures + CSV).
 # Signals name what was observed; they are inputs to the hypothesis table in
-# docs/validation/AX23-DHCP-RELIABILITY.md, not a root-cause verdict.
+# docs/validation/AX23-DEC12-RELIABILITY.md section 1, not a root-cause verdict.
+# Cost per watch sample: one bounded logread pass, one dmesg pass, a few /proc
+# and /sys reads. watch keeps at most 7200 CSV rows (< 1.5 MB tmpfs) + 6 captures.
 # Exit: 0 no failure signal, 1 failure signal(s) present, 2 unknown, 64 usage.
-# Output contains MAC/IP addresses: run ax23_report.py redact before sharing.
+# DHCP client hostnames are masked at source; output still contains MAC and IP
+# addresses: run ax23_report.py redact before sharing.
 set -u
 ROOT=${AX23_STAGE_ROOT:-}
 ROOT=${ROOT%/}
@@ -28,10 +31,21 @@ up_s() { cut -d' ' -f1 "$(p /proc/uptime)" 2>/dev/null; }
 usage() { sed -n '4,8p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 num() { case "$1" in ''|*[!0-9]*) return 1 ;; esac; }
 
+hostmask() { # drop client hostnames from dnsmasq lease lines and ubus dhcp events
+	sed -E 's/(DHCP[A-Z]+\([^)]*\) [0-9.]+ [0-9a-fA-F:]{17}) [^ ].*/\1 <host>/; s/"(name|hostname)": *"[^"]*"/"\1":"<host>"/g'
+}
 logs() { # system log, bounded; fixture: $ROOT/logread.txt
 	if [ -n "$ROOT" ]; then tail -n 4000 "$(p /logread.txt)" 2>/dev/null
 	elif have logread; then logread 2>/dev/null | tail -n 4000
-	fi
+	fi | hostmask
+}
+logscan() { # one pass: discover offer request ack nak noaddr_range refused pkt_noaddr
+	logs | awk -v br="$BR" '
+		/DHCPDISCOVER/ { d++ } /DHCPOFFER/ { o++ } /DHCPREQUEST/ { q++ } /DHCPACK/ { a++ } /DHCPNAK/ { n++ }
+		/no address range available for DHCP request/ { r++ }
+		index($0, "running DHCP-server on interface \047" br "\047") { f++ }
+		/DHCP packet received on .* which has no address/ { x++ }
+		END { printf "%d %d %d %d %d %d %d %d\n", d, o, q, a, n, r, f, x }'
 }
 klog() { if [ -n "$ROOT" ]; then cat "$(p /dmesg.txt)" 2>/dev/null; else dmesg 2>/dev/null; fi; }
 iface_status() { have ubus && ubus call "network.interface.$1" status 2>/dev/null; }
@@ -71,14 +85,15 @@ stamps() { # dnsmasq dhcp_check cache: /var/run/dnsmasq.<cfg>.<ifname>.dhcp hold
 }
 confs() { ls "$(p /var/etc)"/dnsmasq.conf.* 2>/dev/null; }
 dhcp_lines() { local f; for f in $(confs); do grep -E '^(dhcp-range|no-dhcp-interface|interface|except-interface|listen-address|bind-|dhcp-authoritative)' "$f" 2>/dev/null; done; }
-logcount() { logs | grep -c "$1" 2>/dev/null; }
 
-signals() { # space-separated observed failure signals
+signals() { # space-separated observed failure signals; LOGSCAN may hold a fresh logscan
 	local s='' pid st r u
+	set -- ${LOGSCAN:-$(logscan)}
+	r=$6 u=$8
 	pid=$(dnsmasq_pid)
 	[ -n "$pid" ] || s="$s DNSMASQ_NOT_RUNNING"
 	stamps | grep -q "\.$BR\.dhcp=1" && s="$s DHCP_CHECK_REFUSED"
-	logs | grep -q "running DHCP-server on interface '$BR'" && { case "$s" in *DHCP_CHECK_REFUSED*) ;; *) s="$s DHCP_CHECK_REFUSED_LOG" ;; esac; }
+	[ "${7:-0}" -gt 0 ] && { case "$s" in *DHCP_CHECK_REFUSED*) ;; *) s="$s DHCP_CHECK_REFUSED_LOG" ;; esac; }
 	if [ -n "$(confs)" ]; then
 		dhcp_lines | grep -q '^dhcp-range=' || s="$s NO_DHCP_RANGE"
 		dhcp_lines | grep -qx "no-dhcp-interface=$BR" && s="$s NO_DHCP_ON_BRIDGE"
@@ -94,8 +109,8 @@ signals() { # space-separated observed failure signals
 	[ -d "$(p /sys/class/net/$BR/brif)" ] && [ "$(fwd_ports)" = 0 ] && s="$s NO_FORWARDING_PORT"
 	set -- $(udp67)
 	case "$1" in 0) s="$s NO_UDP67_SOCKET" ;; NA) ;; *) [ "${3:-0}" -gt 0 ] 2>/dev/null && s="$s UDP67_DROPS" ;; esac
-	logs | grep -q 'no address range available for DHCP request' && s="$s NO_ADDRESS_RANGE_LOG"
-	logs | grep -q 'DHCP packet received on .* which has no address' && s="$s PACKET_ON_IFACE_WITHOUT_ADDR_LOG"
+	[ "${r:-0}" -gt 0 ] && s="$s NO_ADDRESS_RANGE_LOG"
+	[ "${u:-0}" -gt 0 ] && s="$s PACKET_ON_IFACE_WITHOUT_ADDR_LOG"
 	klog | grep -Eqi 'out of memory|oom-kill' && s="$s OOM"
 	echo "${s# }"
 }
@@ -158,7 +173,9 @@ snapshot() {
 		echo "nft: not queried"
 	fi
 	sec "DHCP transaction counts in the system log"
-	for f in DHCPDISCOVER DHCPOFFER DHCPREQUEST DHCPACK DHCPNAK 'no address range' 'refusing to start'; do kv "log.$f" "$(logcount "$f")"; done
+	set -- $(logscan)
+	kv log.DHCPDISCOVER "$1"; kv log.DHCPOFFER "$2"; kv log.DHCPREQUEST "$3"; kv log.DHCPACK "$4"; kv log.DHCPNAK "$5"
+	kv "log.no address range" "$6"; kv "log.refusing to start" "$7"
 	sec "system log: dnsmasq / netifd / nss / link (last 80)"
 	logs | grep -E 'dnsmasq|netifd|nss|udhcpc|Interface|link is|Link is|br-lan|procd' | tail -n 80 | cut -c1-220
 	sec "kernel: link and bridge events (last 40)"
@@ -179,8 +196,10 @@ watch() { # watch INTERVAL COUNT [DIR]
 		st=$(iface_status "$IFACE"); lan=NA
 		[ -n "$st" ] && { printf '%s' "$st" | json_bool up && lan=1 || lan=0; }
 		u=$(snmp_udp)
+		LOGSCAN=$(logscan)
 		sig=$(signals)
-		echo "$(up_s),${pid:-0},$lan,$(br_addr4),$(fwd_ports),$(udp67 | tr ' ' ','),$(echo "${u:-NA NA NA NA}" | tr ' ' ','),$(rd /sys/class/net/$BR/statistics/rx_packets),$(logcount DHCPDISCOVER),$(logcount DHCPOFFER),$(logcount DHCPACK),${sig:-none}" | tee -a "$dir/watch.csv"
+		set -- $LOGSCAN
+		echo "$(up_s),${pid:-0},$lan,$(br_addr4),$(fwd_ports),$(udp67 | tr ' ' ','),$(echo "${u:-NA NA NA NA}" | tr ' ' ','),$(rd /sys/class/net/$BR/statistics/rx_packets),$1,$2,$4,${sig:-none}" | tee -a "$dir/watch.csv"
 		if [ -n "$sig" ] && [ "$sig" != "$last" ] && [ "$n" -lt 6 ]; then
 			n=$((n + 1))
 			LABEL="watch-$n" snapshot > "$dir/capture-$n.txt" 2>&1
@@ -200,7 +219,7 @@ events() {
 	have ubus || { echo "UNKNOWN: ubus not available"; exit 2; }
 	echo "# uptime_s event (bounded: $t s, 2000 lines)"
 	ubus -t "$t" listen 2>/dev/null | head -n 2000 | while IFS= read -r l; do
-		printf '%s %s\n' "$(up_s)" "$l" | cut -c1-300
+		printf '%s %s\n' "$(up_s)" "$l" | hostmask | cut -c1-300
 	done
 }
 

@@ -181,6 +181,26 @@ class DhcpDiag(unittest.TestCase):
             self.assertEqual(list((root / "cap").glob("capture-*")), [])
             self.assertIn(",1,192.168.1.1/24,2,1,0,0,812,3,0,0,1200,1,1,1,none", r.stdout)
 
+    def test_client_hostnames_masked(self):
+        log = GOOD_LOG.replace(" host\n", " Alices-Phone\n")
+        for out in self.snap(0, [], log=log):
+            self.assertNotIn("Alices-Phone", out)
+            self.assertIn("DHCPACK(br-lan) 192.168.1.152 02:00:00:00:00:01 <host>", out)
+        with tempfile.TemporaryDirectory() as td:
+            root = tree(Path(td))
+            (root / "ubus-events.txt").write_text('{ "dhcp.ack": {"mac":"02:00:00:00:00:01","ip":"192.168.1.152","name":"Alices-Phone"} }\n')
+            r = run(shells()[0], root, "events", "5")
+            self.assertNotIn("Alices-Phone", r.stdout)
+            self.assertIn('"name":"<host>"', r.stdout)
+
+    def test_one_log_pass_per_watch_sample(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = tree(Path(td))
+            stub(root / "bin", "tail", 'echo x >> "$AX23_STAGE_ROOT/tail-calls"; exec /usr/bin/env -i PATH=/usr/bin:/bin tail "$@"\n')
+            r = run(shells()[0], root, "watch", "1", "2", str(root / "cap"))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(len((root / "tail-calls").read_text().split()), 2)
+
     def test_events_timestamped_and_bounded(self):
         with tempfile.TemporaryDirectory() as td:
             r = run(shells()[0], tree(Path(td)), "events", "5")
