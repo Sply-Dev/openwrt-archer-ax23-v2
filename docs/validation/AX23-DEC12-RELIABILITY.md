@@ -1,213 +1,214 @@
-# Dec 12 AP-only results: DHCP, memory, NET_RX and ramtest-3 R1 readiness
+# Dec 12 AP-only results: DHCP, memory, NET_RX and ramtest-3 R1 comparability
 
-**Status:** offline analysis plus host-tested tools. Nothing here ran on a router. No firmware, carveout, descriptor limit or watchdog setting is changed. No root cause is claimed for the DHCP timeout.
+**Status: offline analysis and host-tested read-only tools.** Nothing here ran on a router. No firmware, carveout, descriptor limit, watchdog or production default changes.
+
+Every statement below carries one of four labels:
+
+| label | meaning |
+|---|---|
+| **HW** | measured on hardware by a tester and reported in issue #10 |
+| **SRC** | read in pinned source or in the released R1 rootfs (file hash given) |
+| **OFFLINE** | produced by host tests or offline artifact checks in this repository |
+| **HYPOTHESIS** | consistent with the evidence, not confirmed |
+
+No new firmware defect is confirmed here. The only defects fixed in this branch are in the diagnostic tooling itself (section 6).
 
 **Inputs:**
-- Sply's issue #10 comment 7657443447 (2026-12-12).
-- The AX21 v5 ramtest-2 AP-only UART log Djqp6iyE, from a run where DHCP worked.
-- Pinned sources: OpenWrt `98b1185` (dnsmasq 2.93 init, netifd `06d06c8`, procd `6a22d39`); qca-nss-drv `705629d` as built in `dec10-final-integrated-validation4`; this branch's `package/nss/nss-tools`.
+- Sply's issue #10 comments 7657443447 (AP-only results), 7660043493 (R1 release) and 7661460256 (alpha1 boot-loop analysis).
+- The ramtest-2 AP-only UART log Djqp6iyE.
+- The released `v0.8.1-refb-ramtest-3` pair. Release SHA-256 values were matched locally; the binaries are not redistributed.
+- Rootfs files below were extracted from both released FITs. Each is byte-identical between OFF and ON (sha256 prefix in brackets):
+  - `/etc/init.d/dnsmasq` [07d5d4758f78c45c], identical to OpenWrt `98b1185`
+  - `/etc/config/dhcp` [a62a6d2bc3170e75]
+  - `/usr/sbin/nss-dwmac-up` [4ada0ace7293e9ec]
+  - `/usr/sbin/nss-irq-affinity` [3d37f0f740258d04]
+  - `/etc/init.d/nss` [b6eb70fb5bb88042]
+  - `/etc/init.d/qca-nss-pbuf` [1187ff6d87dd37a0]
+- Driver: qca-nss-drv `705629dab29e` as built in the validated tree.
 
-## 1. DHCP timeout (both lan1 and Wi-Fi, 4–5 hard boots, later not reproducible)
+## 1. DHCP timeout on lan1 and Wi-Fi (HW: intermittent over 4–5 hard boots, not reproduced since)
 
-### What the working boot shows (Djqp6iyE)
-| uptime | event |
-|---|---|
-| 10.9 s | procd init. dnsmasq has START=19 and runs before network (START=20). |
-| 21.5–21.8 s | netifd builds br-lan (lan1–4). |
-| 23.7 s | lan1 forwarding. Link flaps 1 s later and is back at 27.8 s. The same up → down → up pattern repeats on every client replug (465.9/466.9/469.0 s, 575.1/578.2 s). |
-| 71.7–77.6 s | The operator runs `nss start` (all ports down, tagger switch) and then `network restart`. The bridge is rebuilt. |
-| 79.1–80.6 s | NSS arms; the vlan nodes and ECM come up. |
-| 294 s | WAN link up. dnsmasq re-reads its config about 7 s later. |
-| 465–575 s | DISCOVER/OFFER/REQUEST/ACK on br-lan for both clients. |
+**What the working boot shows (HW, Djqp6iyE):**
+- lan1 flaps up → down (1 s) → up after every link-up.
+- Operator `nss start` and `network restart` at about 72 s; NSS armed at 79 s; WAN link up at 294 s.
+- DISCOVER/OFFER/REQUEST/ACK on br-lan for both clients.
+- No capture exists from a failing boot.
 
-The UART evidence covers this one good boot only. The failing boots have no capture.
+**Pinned mechanism (SRC, `/etc/init.d/dnsmasq` [07d5d4758f78c45c]):**
+- **L1237/L1243:** at `boot` (`BOOT=1`, L1361) dnsmasq skips `dhcp_add`. The lan range is first written by the interface trigger reload (L1352).
+  - L1321 forces the trigger for an interface without a device even when its DHCP section has `ignore 1`, so `wan` reloads dnsmasq too.
+- **L562–567:** `/etc/config/dhcp` [a62a6d2bc3170e75] has no `force` for `lan`, so every `dhcp_add` for lan calls `dhcp_check br-lan`. A non-zero result logs `found already running DHCP-server on interface 'br-lan' refusing to start` and writes **no** lan `dhcp-range`.
+- **L108–125 `dhcp_check`:**
+  - L113: a non-empty stamp `/var/run/dnsmasq.<cfg>.br-lan.dhcp` is returned as is.
+  - L118: if `devstatus br-lan` says `up=false`, it returns 1 **without** writing a stamp. That also logs the "refusing" line and skips the range, but the next trigger probes again.
+  - L121: otherwise `udhcpc -n -q -s /bin/true -t 1 -i br-lan`. Any answer means 1 (refuse); it is written to the stamp and reused by every later reload.
+- **L1312:** only `dnsmasq_stop` deletes the stamps. `reload_service` (L1409) does not. `/etc/init.d/network restart` and `nss start` therefore keep a cached refusal.
+- BusyBox in the R1 FITs provides `udhcpc`.
 
-### Source facts (pinned dnsmasq.init line numbers)
-- **Boot (L1237/1243, `BOOT=1`):** dnsmasq skips `dhcp_add`, so its first DHCP config comes from the procd interface trigger. The trigger reloads dnsmasq when `lan` comes up (L1340–1357).
-  - `add_interface_trigger` (L1315–1324) forces `ignore=0` when the interface has no device yet. So `wan` also gets a reload trigger at boot, although its section has `ignore 1`.
-- **`dhcp_check` (L108–125):** before writing a lan `dhcp-range`, `dhcp_add` (L561–567) runs `udhcpc -n -q -t 1 -i br-lan`. If any DHCP server answers on br-lan, it logs `found already running DHCP-server on interface 'br-lan' refusing to start` and writes no range.
-  - **The result is cached** in `/var/run/dnsmasq.<cfg>.br-lan.dhcp`. Every later reload reuses it.
-  - Only `dnsmasq_stop` removes the cache file (L1312), for example on `/etc/init.d/dnsmasq restart`.
-  - A probe while br-lan is down (devstatus `up=false`) refuses without caching. The next trigger probes again, which can be the WAN-up reload.
-- **Config changes:** `procd_set_param file $CONFIGFILE` (L1274) restarts dnsmasq whenever the generated config changes. `reload_service` = regenerate config + SIGHUP (L1409–1412).
-- **nss-dwmac manual mode** (`nss-dwmac.init` `start_service`): it returns before any tagger or fabric change. The ramtest boot keeps the stock DSA topology until the operator runs `nss start`.
+**Candidates:**
 
-### Candidate mechanisms, what each predicts, and the evidence that decides
-| id | mechanism | fits "both lan1 and Wi-Fi, whole boot, intermittent" | decisive evidence in a failing boot |
+| id | mechanism | fits "lan1 + Wi-Fi, whole boot, intermittent" | decisive evidence on a failing boot |
 |---|---|---|---|
-| H1 | **dnsmasq's one-shot probe got an answer**, so the refusal is cached for the boot. | Yes: bridge-wide, sticky until a dnsmasq restart, and depends on what answers during a short probe window. It requires a DHCP server reachable on the LAN segment at that moment. | Stamp file `=1`; the `refusing to start` log line; no lan `dhcp-range`; no UDP :67 socket. `/etc/init.d/dnsmasq restart` (after capture) restores DHCP. |
-| H2 | **dnsmasq config generated without a lan range** (lan subnet not known at the last reload, no later event). | Partly. Self-heals on the next lan/wan event. | `NO_DHCP_RANGE` with stamp ≠ 1. The lan interface is up with its address. |
-| H3 | **dnsmasq not running** (jail/respawn failure). | Yes, but DNS fails too. | `DNSMASQ_NOT_RUNNING`. procd instance state. |
-| H4 | **DISCOVER never reaches the host** (L2 path). | Only if the fault is common to the DSA/NSS and ath11k paths, i.e. the bridge itself. | DHCPDISCOVER count flat while the client retries; br-lan rx_packets and UDP InDatagrams flat; port states. |
-| H5 | **Replies lost on egress.** | Same restriction as H4. | DISCOVER and OFFER logged, no REQUEST; client capture. |
-| H6 | **Firewall input drop.** | Unlikely: the lan zone accepts input, and fw4 matches by name. | fw4 `input_lan` listing; UDP NoPorts and InErrors. |
-| H7 | **NSS takeover window** (`nss start` then `network restart`). | No: transient, and the Wi-Fi path does not cross the NSS data plane. | Failure confined to minutes around the arm. |
+| H1 (**HYPOTHESIS**) | dnsmasq's one-shot probe got an answer; the refusal is cached for the boot | Yes: bridge-wide, sticky, depends on what answers during a short probe window. **Requires a DHCP server reachable on the LAN segment at that moment; never observed.** | stamp `=1`, "refusing" log line, no lan `dhcp-range`, no UDP :67 socket. Recovers on `/etc/init.d/dnsmasq restart`, not on reload. |
+| H1b | probe while br-lan is down (L118) | Only transient: the next trigger re-probes | "refusing" log line, **no** stamp, range appears later |
+| H2 | config generated without a lan range for another reason | Partly; self-heals on the next lan/wan event | `NO_DHCP_RANGE`, stamp ≠ 1, lan up with address |
+| H3 | dnsmasq not running | Yes, but DNS fails too | `DNSMASQ_NOT_RUNNING` |
+| H4/H5 | DISCOVER does not reach the host, or replies are lost | Only if the fault is common to the DSA/NSS and ath11k paths (the bridge) | DISCOVER count and br-lan rx flat while the client retries; DISCOVER without REQUEST |
+| H6 | firewall input drop | Unlikely: lan zone accepts input | fw4 `input_lan`, UDP NoPorts/InErrors |
+| H7 | NSS takeover window | No: transient, and the host Wi-Fi path does not cross the NSS data plane | failure confined to the minutes around the arm |
 
-H1 is the only mechanism found in source that makes a DHCP outage sticky for the whole boot and covers lan1 and Wi-Fi alike. It is **not** a finding.
-- Its precondition (another DHCP server visible on br-lan during the probe) has not been observed.
-- No failing-boot data exists.
-- The questions in §5 decide it.
+No fix is proposed: the probe-and-cache is upstream behaviour, and `option force 1` would only hide a second DHCP server.
 
-No fix is proposed. The probe-and-cache logic is upstream behaviour, and `option force 1` would only hide a second DHCP server on the LAN.
+**Tool: `tools/validation/ax23-dhcp-diag.sh` (read-only, BusyBox sh).**
+- `snapshot`: dnsmasq/procd state, dhcp_check stamps, generated DHCP lines, netifd lan/wan, links, routes, bridge port states, the UDP :67 socket and drops, SNMP UDP, fw4 input listing, log transaction counts and link events. It prints a `signals=` line. Client hostnames are masked at source.
+- `watch I N [DIR]`: CSV plus up to 6 captures when the signal set changes.
+- `events S`: ubus events with uptime.
+- `pcap S [N]`: BOOTP header summary; tcpdump only.
 
-### Tool: `tools/validation/ax23-dhcp-diag.sh` (read-only)
-- `snapshot [LABEL]`: captures:
-  - dnsmasq pid and procd state
-  - the `dhcp_check` cache files
-  - the generated DHCP lines
-  - netifd lan/wan state
-  - links, addresses, routes and bridge port states
-  - UDP :67 socket queue and drops, SNMP UDP counters
-  - fw4 input chains (list only)
-  - DHCP transaction counts in the log, the last 80 related log lines and kernel link events
+**Operator use on every ramtest-3 boot:**
+1. Copy the script to `/tmp`.
+2. Start it before the first client connects:
+   ```
+   sh /tmp/ax23-dhcp-diag.sh watch 5 720 /tmp/ax23-dhcp &
+   ```
+3. On a timeout, before touching anything:
+   ```
+   sh /tmp/ax23-dhcp-diag.sh snapshot fail1
+   ```
+4. Then replug the client while `events 60` runs.
+5. Only after that, optionally run `/etc/init.d/dnsmasq restart` and note whether DHCP recovers.
 
-  It then prints the `signals=` line:
-  - DNSMASQ_NOT_RUNNING
-  - DHCP_CHECK_REFUSED(_LOG)
-  - NO_DHCP_RANGE
-  - NO_DHCP_ON_BRIDGE
-  - NO_DNSMASQ_CONFIG
-  - BRIDGE_MISSING
-  - IFACE_DOWN
-  - BRIDGE_NO_IPV4
-  - NO_FORWARDING_PORT
-  - NO_UDP67_SOCKET
-  - UDP67_DROPS
-  - NO_ADDRESS_RANGE_LOG
-  - PACKET_ON_IFACE_WITHOUT_ADDR_LOG
-  - OOM
+## 2. Memory: MemAvailable −15,044 kB after traffic and the ON-image pool settings
 
-  Exit 1 if any signal is present.
-- `watch INTERVAL COUNT [DIR]`: CSV samples. A full snapshot is written to DIR when the signal set changes (at most 6).
-- `events SECONDS`: every ubus event with uptime: netifd ifup/ifdown, and `ubus.object.add dnsmasq`, which is the dnsmasq (re)start time.
-- `pcap SECONDS [N]`: only if tcpdump and timeout exist. Link and BOOTP header summary, ≤200 packets, ≤600 s, no payload. ramtest-2 has no tcpdump, so `watch` covers this with log and UDP counters.
-- Host tests: `tests/host/test_ax23_dhcp_diag.py`, 16 tests under sh, dash and BusyBox ash, including a static check against service, uci, udhcpc and link writes.
+**HW (Djqp6iyE, `ax23_report.py memdelta`):**
+- MemFree −15,160 kB, MemAvailable −15,044 kB from dual-AP idle to post-traffic.
+- Slab +600 kB; Anon, Shmem, KernelStack and Vmalloc together −4 kB (+152/+28/−88/−96).
+- The unclassified remainder (MemTotal minus every meminfo class) grows by **+14,560 kB, 96 % of the MemFree drop**.
+- Order-10 free blocks fall from 11 to 3 (fragmentation). Buddy totals still equal MemFree.
 
-**Operator use on every ramtest-3 boot.** At the first prompt, copy the script to `/tmp`, then:
-```
-sh /tmp/ax23-dhcp-diag.sh watch 2 600 /tmp/ax23-dhcp &
-```
-If a client times out:
-1. `sh /tmp/ax23-dhcp-diag.sh snapshot fail1`
-2. Unplug and replug the client while `events 60` runs.
-3. Only then, optionally, run `/etc/init.d/dnsmasq restart` and note whether DHCP recovers.
+**How the NSS empty-buffer pool works (SRC, `nss_core.c`):**
+- **Allocation (L2109–2131):** each firmware empty buffer whose payload fits a page gets one `alloc_page(GFP_ATOMIC | __GFP_NOWARN)` plus `build_skb`. These pages belong to no meminfo class, so they land in the unclassified remainder.
+- **Refill trigger (L2251–2290):** the host refills only when the firmware asks, through the empty-buffer SOS/queue interrupt. Each refill fills only the free slots of the H2N empty-buffer descriptor ring: `count = (nss_index − hlos_index − 1) mod size`.
+- **`nss_skb_count` (L2191 inc, decrements at every return path):** buffers currently handed to the firmware.
+- **On allocation failure (L2162–2168):** `nbuf_alloc_errors` increments, an `nss_warning` is issued and the refill stops. The firmware asks again later. Atomic allocations never invoke the OOM killer: the visible symptom is buffer starvation and drops, not an OOM line.
+- **Watermarks (`nss_n2h.c` L575–640):** `n2h_low/high_water_core0` are firmware pool watermarks sent with `SET_WATER_MARK`. When unset, reading the sysctl returns the firmware default.
 
-Copy `/tmp/ax23-dhcp` out over UART before any reboot.
+**Capacity vs. incremental vs. existing vs. actual (SRC + HW):**
 
-## 2. MemAvailable −15,044 kB between dual-AP idle and post-traffic
-
-`python3 tools/validation/ax23_report.py memdelta <uart log>` on Djqp6iyE gives:
-
-| kB | dual-AP idle | post-traffic | Δ |
-|---|---|---|---|
-| MemAvailable | 46,224 | 31,180 | −15,044 |
-| MemFree | 55,732 | 40,572 | −15,160 |
-| Slab (SReclaimable / SUnreclaim) | 23,760 (5,552/18,208) | 24,360 (5,784/18,576) | +600 (+232/+368) |
-| AnonPages / Shmem / KernelStack / VmallocUsed | 4,292 / 27,828 / 1,828 / 10,716 | 4,444 / 27,856 / 1,740 / 10,620 | +152 / +28 / −88 / −96 |
-| **unclassified** = MemTotal − MemFree − Cached − Buffers − Anon − Slab − KernelStack − PageTables − Vmalloc − Percpu | 56,892 | 71,452 | **+14,560 (96 % of the MemFree drop)** |
-
-**What this rules in and out:**
-- Page cache, slab (conntrack, ECM, skb heads), user processes and tmpfs together explain about 0.6 MB.
-- Cached is all Shmem (the initramfs), so there is nothing reclaimable to win back.
-- Buddyinfo shows order-10 free blocks falling from 11 to 3 and small-order blocks rising. Free memory is more fragmented, but MemFree still equals the buddy total, so per-CPU lists hold nothing significant.
-
-**Source-backed candidate for the unclassified pages:**
-- `nss_core_alloc_empty_buffer()` in the built qca-nss-drv gives every firmware empty buffer its own page (`alloc_page`, `build_skb`). Pages from `alloc_page` appear in no meminfo category.
-- `nss_skb_count` (decremented on every return path in `nss_core.c`) counts the skbs the firmware currently holds.
-- During traffic, `nss_empty_buf_queue` took +366,945 interrupts and `nss_empty_buf_sos` +12,737: the firmware was asking for buffers.
-- 14,560 kB is about 3,640 pages. That is consistent with a pool the firmware fills under load and keeps, i.e. a retained pool rather than a leak.
-- **Not proven:** `nss_skb_count` was not captured. ath11k RX buffers and page_pool pages are also page-backed.
-
-**Hazard for the Wi-Fi NSS ON boot:**
-- The ON profile requires `n2h_high_water_core0=16336` (IPQ5018 256M QSDK values, `AX23-WIFI-NSS-ACTIVATION-AUDIT.md`). The driver default pool size is `NSS_N2H_DEFAULT_EMPTY_POOL_BUF_SZ 8192`.
-- With a page per buffer, a pool near those values would need 32–64 MiB. The post-traffic OFF boot had 31 MiB available.
-- Allocations use `GFP_ATOMIC | __GFP_NOWARN`, so failures appear only in the drv `nbuf_alloc_errors` counter, never as a dmesg allocation failure.
-- Do not change those values: measure them.
-
-**Tool: `tools/validation/ax23-memtrace.sh` (read-only).** `sample INTERVAL COUNT [MARKFILE]` writes one CSV row per interval:
-- every meminfo class and `untracked_kB`
-- `nss_skb_count`, `nss_pool_kB`, `nbuf_alloc_errors`
-- conntrack and ECM connection counts
-- pcp pages and free kB by order class
-- skbuff_head objects, TCP memory, ath11k in-flight TX
-- per-CPU NET_RX and busy jiffies
-
-The phase name comes from a file the operator writes. Stop rules: MemAvailable below the floor three times, or OOM/allocation failure in dmesg. `detail` dumps slab top 15, pagetypeinfo, pcp, NSS pool sysctls, sockstat and softnet.
-
-**Analysis:** `ax23_report.py memtrace CSV [TOL]` classifies the idle-to-idle MemAvailable steps:
-- **RETAINED-POOL:** one drop after the first burst, flat afterwards.
-- **LEAK-SUSPECT:** falls after every cycle.
-- **RECOVERED** or **MIXED** otherwise.
-
-It also prints the first- and last-cycle attribution (unclassified, NSS pool, slab, anon, shmem).
-
-**Load/recovery procedure** (same boot, same clients):
-1. `echo idle0 > /tmp/ax23-mem.phase`, then `sample 5 2000 &`, then 5 min idle.
-2. Three cycles: `burstN` (fixed 120 s iperf3 per the A/B runbook) then `idleN` (5 min).
-3. `detail` after idle0, idle1 and idle3.
-
-Accept "pool" only if `nss_pool_kB` explains most of the first step and later steps stay within ±1 MiB. Tests: `tests/host/test_ax23_memtrace.py` (12 tests).
-
-## 3. NET_RX CPU0 990,420 vs CPU1 28,382
-
-Over the traffic window (dual-AP idle → post-traffic):
-
-| | CPU0 | CPU1 |
+| quantity | value | status |
 |---|---|---|
-| NET_RX | +782,933 | +27,004 |
-| TASKLET | +234,048 | 0 |
-| IRQs | ath11k: every copy-engine, IPQ5018 ring and QCN6122 DP_EXT line that fired (e.g. QCN6122 ce1 +159,924, IPQ5018 ppdu-end +52,559, rxdma2host +46,115). nss_queue0 +473,956, nss_empty_buf_queue +366,945. | nss_queue1 +26,094 |
-| Function-call IPIs | +5,647 | +78,410 (consistent with RPS from br-lan via `rps_default_mask`; not separately measured) |
+| ON high-water mark | `n2h_high_water_core0=16336`, `extra_pbuf_core0=800000`, `n2h_wifi_pool_buf=0` (`qca-nss-pbuf` L237, IPQ5018 256 MB branch) | SRC |
+| Capacity ceiling if the firmware ever held 16336 page-backed buffers | 16336 × 4 KiB = **63.8 MiB** | arithmetic upper bound, **not** an allocation the driver makes at once |
+| OFF high-water mark | firmware default: `qca-nss-pbuf` exits at L133 when `nss_offload≠1`, so OFF never writes a watermark | SRC; value not captured |
+| Incremental requirement ON − OFF | (16336 − OFF default) × 4 KiB, plus about 196 descriptor pages for `extra_pbuf_core0` (script comment L228; allocator not re-verified here) | unknown until the OFF default is read |
+| Existing buffers on Dec 12 | not captured (`nss_skb_count` not logged) | — |
+| Unclassified growth on Dec 12 | +14,560 kB ≈ 3,640 pages | HW; attribution to the pool is a **HYPOTHESIS** |
+| Actual behaviour | demand-driven refill, bounded per event by free ring slots; failures counted, never OOM-killed | SRC |
 
-**Why the copy engines are on CPU0 in this run:**
-- `nss-irq-affinity` runs from `nss-dwmac-up` after the arm. It pins ce1/ce2/ce3 to CPU1 only if they appear within `poll_until 5 have_ce`.
-- In ramtest-2 manual mode the operator loads ath11k about 30 s after the arm, so the wait expired and nothing re-ran.
-- On the installed v0.8 image (2026-12-06 snapshot) the copy engines were on CPU1.
+**Risk before ramtest-3 ON (HYPOTHESIS):**
+- After traffic on the OFF-equivalent run, 31 MiB was available. If ON firmware demand drives its pool well past the OFF level, atomic page allocations can fail.
+- The result would be `nbuf_alloc_errors` growth and Wi-Fi/wired drops rather than an OOM message.
+- The 16 MiB M2 gate is checked at idle and does not cover this.
+- Do not change the values. Measure them:
+  - `ax23-memtrace.sh sample 5 400` logs `nss_skb_count`, `nss_pool_kB`, `nbuf_alloc_errors`, pcp pages and the unclassified remainder per phase.
+  - `detail` reads the active watermarks on both boots.
+- A rising `nbuf_alloc_errors` on ON is a stop condition for the comparison.
 
-This is an artifact of the bring-up order, not of the data path.
+**Second asymmetry (SRC):** the same ON-only path calls `set_pcp_high_fraction` (L241), setting `vm.percpu_pagelist_high_fraction=100`. OFF keeps the kernel default. Pages on the per-CPU lists count in neither MemFree nor MemAvailable, so the OFF and ON memory figures are not measured under the same page-list policy. memtrace records `pcp_pages`.
 
-**Design note:** the script leaves the ath11k ring interrupts on CPU0 on purpose ("under wifili carry monitor/PPDU housekeeping only"). With `wifi_offload=0` (host-path Wi-Fi, the current default), those rings carry all Wi-Fi data. That assumption only holds for the ON configuration.
+**Load/recovery procedure (both boots, same clients):**
+1. `echo idle0 > /tmp/ax23-mem.phase`, start `sample 5 400 > /tmp/mem.csv &`, wait 5 min.
+2. Three cycles of `burstN` (the runbook's 120 s iperf3) and `idleN` (5 min).
+3. Run `detail` after idle0, idle1 and idle3.
+4. Analyse with `python3 ax23_report.py memtrace mem.csv`. Verdicts:
+   - **RETAINED-POOL:** one step down, then flat within ±1 MiB.
+   - **LEAK-SUSPECT:** a step down after every cycle.
+   - **RECOVERED**, or **MIXED** otherwise.
 
-**Candidates** (branch `research/dec12-steering-ramtest`, plan template `research/steering-ab/plans/dec12-ramtest-host-wifi.tmpl`, resolved on the router by `tools/ax23-steer-plan.sh` from GIC hwirq numbers so a manual-load numbering cannot misdirect a write). Each is a runtime-only change that `ax23-steer-ab.sh` restores after every phase:
-- **C1:** copy engines of both radios to CPU1 (the designed placement).
-- **C2:** QCN6122 DP_EXT groups to CPU1.
-- **C3:** IPQ5018 data rings to CPU1.
-- **C4:** wan RPS to CPU1.
+## 3. NET_RX imbalance and IRQ initialization order
 
-Three repetitions, A/B/A. NSS interrupts are refused. Accept only better goodput and p95 latency on every repetition, with no more softnet drops. **Never** run these during the NSS OFF/ON comparison.
+**HW (Djqp6iyE, traffic window):**
+- NET_RX: CPU0 +782,933 vs CPU1 +27,004.
+- Every ath11k copy-engine, ring and DP_EXT interrupt that fired was on CPU0, as were nss_queue0 and the empty-buffer interrupts.
+- CPU1 took nss_queue1 and function-call IPIs.
 
-## 4. ramtest-3 R1 review (Sply's integration; nothing here builds it)
+**Source references (SRC, released R1 rootfs):**
+- `nss-irq-affinity` L35–37: the ath11k ring interrupts stay on CPU0 by design ("under wifili carry monitor/PPDU housekeeping only"). In host mode (`nss_offload=0`) those rings carry all Wi-Fi data.
+- `nss-irq-affinity` L90–97: the copy engines ce1–ce3 move to CPU1 only if they appear within `poll_until 5`. Otherwise it logs "no Wi-Fi copy engines to place".
+- `nss-dwmac-up` L531–532: `nss-irq-affinity` runs once, at the end of the arm.
+- **ON:** `nss-dwmac-up` L347 `wifi_load_now 1` probes ath11k **before** L531, so the copy engines exist and go to CPU1.
+- **OFF:**
+  - `nss-dwmac-up` L137 returns early from `wifi_load_now` when `wifi_offload=0`.
+  - `/etc/init.d/nss` L65–71 suppresses host-mode autoload under the OFF overlay's `wifi_autoload=0`.
+  - The release's OFF steps then run `modprobe ath11k_ahb` by hand after `nss start`, i.e. **after** `nss-irq-affinity` gave up, so the copy engines stay on CPU0. Dec 12 shows exactly this placement.
 
-R1 is two FITs, OFF and ON, identical except a uci-defaults arm overlay (`AX23-WIFI-NSS-AB-RUNBOOK.md` §2). Findings:
-1. **IRQ placement would differ between the FITs and confound CPU and throughput.**
-   - An ON FIT that arms at boot loads ath11k inside `nss-dwmac-up`, before `nss-irq-affinity`, so the copy engines go to CPU1.
-   - An OFF FIT run with the ramtest-2 manual steps leaves every ath11k interrupt on CPU0 (§3).
-   - Either make both FITs auto-start the same path (OFF overlay: `manual_activation=0`, `wifi_offload=0`, `wifi_autoload=1`), or capture `/proc/interrupts` plus every `/proc/irq/*/smp_affinity_list` on both boots and resolve C1 on the OFF boot before measuring.
-2. **Build both FITs from one tree with one signing key.**
-   - `compare_ramtest_fits.py` on the two dec05 RAM-test FITs (control vs txq) reports a different decompressed kernel Image, `ath11k.ko`, `etc/apk/keys/public-key.pem` and the apk database.
-   - Separate builds will not be equivalent.
-3. **Memory:** the ON boot needs `ax23-memtrace.sh` with the `nbuf_alloc_errors` and `nss_skb_count` columns (§2). The 16 MiB M2 gate is an idle gate; the pool grows under load.
-4. **DHCP:** run `ax23-dhcp-diag.sh watch` on both boots (§1). A DHCP failure on either boot invalidates the comparison for that boot.
+**Why an unmatched OFF/ON comparison can be invalid:** OFF and ON would differ in interrupt placement as well as in NSS ownership. CPU time, NET_RX distribution, softirq latency and possibly throughput deltas would mix both effects. Nothing here claims that moving interrupts raises throughput; the steering candidates exist to measure that separately (section 5).
 
-**Tools:**
-- **`tools/ramtest/compare_ramtest_fits.py OFF.itb ON.itb [--allow GLOB] [--json F]`** checks:
-  - the FIT tree (only timestamp, descriptions and kernel data/hash may differ)
-  - a byte-identical fdt-1 with the RAM-test marker
-  - kernel compression and banner
-  - a decompressed Image identical up to the embedded initramfs
-  - a file-level diff of the initramfs (zstd/xz/gzip/plain cpio; path, mode, owner, size, SHA-256)
+**Recorded R1 initialization differences** (SRC, from the released rootfs and release text):
 
-  Only `etc/uci-defaults/*` may differ by default, and the overlay text is printed. Checked on real artifacts: the same FIT twice gives EQUIVALENT; control vs txq gives NOT EQUIVALENT. 7 synthetic tests.
-- **`ax23_report.py r1compare OFFDIR ONDIR`** builds one Markdown report from each side's captures:
-  - median goodput and p95 loaded latency per condition, with ≥3 valid runs required
-  - minimum MemAvailable and maximum unclassified pages
-  - CPU0/CPU1 busy % and NET_RX share over the non-idle phases
-  - E-snapshot offload verdicts, which by design cannot prove flow ownership
-  - stability counters: oops/BUG, WARNING, firmware crash/recovery, OOM/allocation, NSS errors, TX resource errors
+| item | OFF | ON | authorized? |
+|---|---|---|---|
+| `wifi_offload`, `wifi_activation`, gate file | 0 / – / absent | 1 / experimental / present | **yes**: the experiment |
+| ath11k load point | by hand, after `nss start` | `nss-dwmac-up` L347, before L531 | consequence of R1 (no live reload on IPQ5018) |
+| copy-engine IRQs | CPU0 | CPU1 | **no**: normalize |
+| `vm.percpu_pagelist_high_fraction` | kernel default | 100 | **no**: record or normalize |
+| ath11k `debug_mask` | `0x61` set by hand (AHB/BOOT/QMI; no DATA/DP bits) | module default | **no**: record; bring-up categories only |
+| NSS pool watermarks | firmware default | 16336 / 800000 / 0 | yes: part of Wi-Fi NSS activation |
 
-  It marks INCOMPLETE when evidence is missing or ON has more critical events than OFF.
+**Recommendation for the OFF boot (no rebuild needed):**
+1. After `modprobe ath11k_ahb` and before the APs and traffic, run `/usr/sbin/nss-irq-affinity` once. This is the same production script ON already ran, and it is idempotent for this board.
+2. Capture `grep -E 'ce[0-9]|nss_' /proc/interrupts` and every `/proc/irq/*/smp_affinity_list` on both boots.
+3. Record or match `vm.percpu_pagelist_high_fraction` and `debug_mask`. Sply decides whether to match or record them.
 
-## 5. Questions for the testers (not sent)
-1. In the failing boots, was the WAN cable connected at power-on? Was the 172.17.0.0/24 DHCP server on a host that was also cabled to a LAN port, or reachable from the LAN segment?
-2. Which steps ran before the client timed out: boot only, or after `nss start` / `network restart` / the AP setup?
-3. Did a client that timed out recover without a router reboot (replug, or later)?
+## 4. R1 artifact comparability (OFFLINE)
+
+`compare_ramtest_fits.py` on the released pair:
+- FIT trees match except data, hashes, timestamp and description.
+- `fdt-1` is byte-identical (sha256 `10901614…`), with the RAM-test marker and 16/16 MTD read-only.
+- Same kernel banner.
+- The initramfs differs in exactly 4 entries: `zz-stage4a-manual` removed; `zz-ramtest3-on-arm`, `etc/nss` and `etc/nss/wifi-stage4a-gates` added. This matches `rootfs-off-vs-on.diff`.
+- The tool still says **NOT EQUIVALENT**: 38 bytes of the decompressed Image differ before the embedded initramfs.
+  - 20 of them are the GNU build-ID note.
+  - The other 18 sit in four small clusters at Image offsets 0xb07b1c–0xb07b29, 0xc32d9d–0xc32d9e, 0xc48fb1–0xc48fb6 and 0xc49021–0xc4902a. One plausible cause is address references shifted by the different-sized embedded initramfs (**HYPOTHESIS**: not mapped against the release `vmlinux` or link map).
+- **Open:** a byte-identical kernel cannot be claimed until those offsets are mapped.
+
+## 5. Steering experiments stay out of R1
+
+The hwirq-resolved host-path candidates C1–C4 live on the separate branch `research/dec12-steering-ramtest` (`research/steering-ab/plans/dec12-ramtest-host-wifi.tmpl`, `tools/ax23-steer-plan.sh`). They run only through `ax23-steer-ab.sh`, which restores every value after each phase and refuses `nss_*` interrupts.
+
+**Do not run them on either R1 boot.** The only interrupt action recommended for R1 is the one-time production `nss-irq-affinity` call on OFF (section 3), which reproduces ON's placement instead of testing a new one.
+
+## 6. Tooling in this branch (OFFLINE)
+
+| tool | purpose |
+|---|---|
+| `tools/validation/ax23-dhcp-diag.sh` | DHCP capture (section 1) |
+| `tools/validation/ax23-memtrace.sh` | memory series (section 2), ≤ 7200 rows; the OOM stop counts only new kernel-log lines |
+| `ax23_report.py memtrace`, `memdelta` | analysis of memtrace and meminfo dumps |
+| `ax23_report.py r1compare OFFDIR ONDIR` | goodput/p95 with ≥ 3 valid runs, memory, CPU, stability. Snapshot offload output is labelled counter activity, never acceleration |
+| `tools/ramtest/compare_ramtest_fits.py` | the FIT check in section 4 |
+
+`ax23_report.py redact` masks compressed, scoped and IPv4-mapped IPv6 (`9692ea6`).
+
+**Tool defects fixed before publication:**
+- the DHCP tool read the system log seven times per sample
+- client hostnames were not masked
+- memtrace accepted 100,000 rows (about 30 MB of tmpfs)
+- memtrace stopped on an OOM line older than the run
+- `r1compare` could have repeated the snapshot `ACCELERATED` verdict
+
+## 7. Recommendations and open questions
+
+**For Sply:**
+- Prefer the read-only `0:QSEE` hash comparison between the AX23 v2 and Veraxis's AX21 v5, plus Veraxis's R1 results (both FITs carry `999-999-06`), over deliberately reproducing the 0x61 oops by flashing the UART-less AX23 v2.
+- Apply the OFF normalization in section 3, or record the asymmetries next to the results.
+
+**For Veraxis:**
+- Run `ax23-dhcp-diag.sh watch` and `ax23-memtrace.sh sample` on both boots.
+- Keep 3 or more interleaved iperf3 repetitions per condition.
+- Redact with the current `ax23_report.py` (the release attachment predates `9692ea6`).
+
+**Open questions about the failing DHCP boots:**
+1. Was WAN cabled at power-on?
+2. Could the upstream DHCP server be reached from a LAN port?
+3. Did the client recover without a reboot?
