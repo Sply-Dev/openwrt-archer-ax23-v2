@@ -1,11 +1,6 @@
 {
   "name": "openwrt-archer-ax23-v2 build env",
   "image": "mcr.microsoft.com/devcontainers/base:trixie",
-  "hostRequirements": {
-    "cpus": 8,
-    "memory": "16gb",
-    "storage": "96gb"
-  },
   "onCreateCommand": "sudo apt-get update && sudo apt-get install -y build-essential gawk libncurses-dev python3 python3-dev unzip zlib1g-dev git subversion rsync file wget && sudo ln -sfn /workspaces /workspace",
   "postCreateCommand": "echo 'Environment ready. See docs/BUILD.md for the next steps (cloning the OpenWrt tree and applying this port'\\''s patches). A /workspace symlink to /workspaces is in place for path compatibility.'"
 }
