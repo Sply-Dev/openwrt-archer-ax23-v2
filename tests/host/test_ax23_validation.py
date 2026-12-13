@@ -262,15 +262,36 @@ class Report(unittest.TestCase):
             "### x\nphy1-ap0 linux_tx_packets={h} linux_rx_packets={h}\n")
 
     def verdict(self, b, a):
-        return R.offload_verdict(self.SNAP.format(**b), self.SNAP.format(**a))[0]
+        v, why, _ = R.offload_verdict(self.SNAP.format(**b), self.SNAP.format(**a))
+        self.assertEqual(v, "INCONCLUSIVE")  # snapshots never attribute a flow
+        return why.split(":", 1)[0]
 
     def test_offload_verdicts(self):
-        self.assertEqual(self.verdict(dict(ecm=1, w=10, h=5), dict(ecm=9, w=900000, h=50)), "ACCELERATED")
-        self.assertEqual(self.verdict(dict(ecm=1, w=10, h=5), dict(ecm=1, w=10, h=900000)), "HOST-PATH")
-        self.assertEqual(self.verdict(dict(ecm=1, w=10, h=5), dict(ecm=1, w=5000, h=50)), "HOST-PATH")
-        self.assertEqual(self.verdict(dict(ecm=1, w=10, h=5), dict(ecm=3, w=500, h=900000)), "MIXED")
-        self.assertEqual(self.verdict(dict(ecm=1, w=900, h=5), dict(ecm=3, w=10, h=50)), "UNKNOWN")
-        self.assertEqual(R.offload_verdict("nss-status: OFFLOAD ACTIVE\n", "nss-status: OFFLOAD ACTIVE\n")[0], "UNKNOWN")
+        # wifili and ECM both up, host path quiet: still only activity, never acceleration
+        self.assertEqual(self.verdict(dict(ecm=1, w=10, h=5), dict(ecm=9, w=900000, h=50)), "WIFILI-ACTIVITY")
+        self.assertEqual(self.verdict(dict(ecm=1, w=10, h=5), dict(ecm=1, w=10, h=900000)), "NO-WIFILI-ACTIVITY")
+        self.assertEqual(self.verdict(dict(ecm=1, w=10, h=5), dict(ecm=1, w=5000, h=50)), "WIFILI-ACTIVITY")
+        self.assertEqual(self.verdict(dict(ecm=1, w=10, h=5), dict(ecm=3, w=500, h=900000)), "WIFILI-ACTIVITY")
+        self.assertEqual(self.verdict(dict(ecm=1, w=900, h=5), dict(ecm=3, w=10, h=50)), "COUNTER-RESET")
+        v = R.offload_verdict("nss-status: OFFLOAD ACTIVE\n", "nss-status: OFFLOAD ACTIVE\n")
+        self.assertEqual((v[0], v[1].split(":", 1)[0]), ("INCONCLUSIVE", "COUNTERS-MISSING"))
+
+    def test_offload_ignores_drop_and_error_counters(self):
+        snap = ("[/sys/kernel/debug/ecm/ecm_nss_ipv4/accelerated_count]\n1\n[/sys/kernel/debug/qca-nss-drv/stats/wifili]\n"
+                "rx_pkts = 10\ntx_pkts = 10\nrx_dropped_packets = {d}\ntx_fail_pkts = {d}\n")
+        v, why, d = R.offload_verdict(snap.format(d=1), snap.format(d=500000))
+        self.assertEqual((v, why.split(":", 1)[0]), ("INCONCLUSIVE", "NO-WIFILI-ACTIVITY"))
+        self.assertEqual(d["wifili.rx_dropped_packets"], 499999)  # still reported as a delta
+
+    def test_offload_command_never_claims_acceleration(self):
+        td = Path(tempfile.mkdtemp())
+        (td / "before.txt").write_text(self.SNAP.format(ecm=1, w=10, h=5))
+        (td / "after.txt").write_text(self.SNAP.format(ecm=9, w=900000, h=50))
+        r = subprocess.run([sys.executable, str(REPORT), "offload", str(td / "before.txt"), str(td / "after.txt")],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
+        self.assertTrue(r.stdout.startswith("VERDICT: INCONCLUSIVE: WIFILI-ACTIVITY"), r.stdout)
+        self.assertNotRegex(r.stdout, r"(?<![+-])\bACCELERATED\b")
 
     def test_report_redacts(self):
         td = Path(tempfile.mkdtemp())

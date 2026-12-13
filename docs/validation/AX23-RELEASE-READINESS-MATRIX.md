@@ -23,7 +23,7 @@ A v1.0 claim needs every row PASS on **both** families in the persistent part. T
 | AP | 2.4 GHz, 5 GHz, both; association, auth, DHCP, DNS, IPv4 | OPEN | BLOCKED-AX23 | AP-only runbook |
 | IPv6 | client SLAAC/DHCPv6 | N/A on ramtest-2 (no odhcpd) | — | persistent part |
 | Client reconnect | disconnect/reconnect timing | OPEN | BLOCKED-AX23 | AP-only §4.5 |
-| Wi-Fi NSS | registration plus `ACCELERATED` verdict per band | OPEN (needs ramtest-3) | BLOCKED-AX23 | A/B runbook |
+| Wi-Fi NSS | registration plus matched flow-rule traffic deltas per band | OPEN (needs ramtest-3) | BLOCKED-AX23 | A/B runbook |
 | NSS-off fallback | `wifi_offload=0` gives host Wi-Fi with wired NSS | AX21-RAM (Run #3 state) | BLOCKED-AX23 | profile B/C |
 | Memory | M1 ≥ 37 MiB, M2 ≥ 16 MiB (diagnostic) | AX21-RAM (85,952 / 56,084) | BLOCKED-AX23 | profiles A/B |
 | Memory | 2 h soak, no SUSPECT-LEAK | OPEN | BLOCKED-AX23 | soak + `memory` |

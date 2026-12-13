@@ -68,10 +68,10 @@ sh ax23-validate.sh E on-5g-wan-r1-after  > after.txt
 python3 ax23_report.py offload before.txt after.txt
 ```
 
-- **Accept only `ACCELERATED`.** It requires that the wifili packet counters advanced and that ECM `accelerated_count` rose during the flow.
-- **`HOST-PATH`:** wifili flat, or ECM flat. The traffic silently stayed on the host path. Record it as a negative result.
-- **`MIXED`:** the host netdev counters grew more than wifili.
-- **`UNKNOWN`:** the counters are missing or reset.
+- The `offload` verdict is always **`INCONCLUSIVE`** (exit 2): two snapshots of aggregate counters cannot attribute a flow. Its class says what the counters showed:
+  - `WIFILI-ACTIVITY`: the paired wifili packet counters advanced. To attribute the flow, record the traffic direction, the radio interface, and the specific ECM rule with its byte deltas during the controlled flow. A flat `accelerated_count` can include existing accelerated flows, and host and NSS statistics can count the same packets.
+  - `NO-WIFILI-ACTIVITY`: wifili stayed flat. The flow probably stayed on the host path; confirm it from the flow's ECM state.
+  - `COUNTERS-MISSING` or `COUNTER-RESET`: repeat the capture.
 - `OFFLOAD ACTIVE`, `nss_offload=1` or cumulative non-zero counters on their own are **never** accepted.
 
 Run the same capture on the OFF boot. There, wifili must be absent or flat. If it moves, the OFF condition is contaminated.

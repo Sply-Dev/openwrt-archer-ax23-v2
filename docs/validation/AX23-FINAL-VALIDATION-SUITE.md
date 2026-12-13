@@ -87,7 +87,7 @@ Never deliberately exhaust memory on the tester's router. The production watchdo
 python3 tools/validation/ax23_report.py uart  run3.log                 # stages, meminfo, QMI, PHYs
 python3 tools/validation/ax23_report.py qmi   run3.log refb-candidate.dts
 python3 tools/validation/ax23_report.py bench results/                 # >=3 runs per condition
-python3 tools/validation/ax23_report.py offload before.txt after.txt   # ACCELERATED needs wifili AND ECM deltas
+python3 tools/validation/ax23_report.py offload before.txt after.txt   # always INCONCLUSIVE (exit 2); flow attribution needs the ECM rule
 python3 tools/validation/ax23_report.py report evidence-dir/ > REPORT.md  # redacted
 ```
 

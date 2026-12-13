@@ -247,7 +247,7 @@ class R1Compare(unittest.TestCase):
                                            "[/sys/kernel/debug/ecm/ecm_db/accelerated_count]\n3\n")
             r = rpt("r1compare", off, on)
             self.assertNotRegex(r.stdout, r"(?<![+-])ACCELERATED")
-            self.assertIn("(snapshot counters only)", r.stdout)
+            self.assertIn("e-before: INCONCLUSIVE (WIFILI-ACTIVITY, snapshot counters only)", r.stdout)
 
     def test_incomplete_and_stop_rule(self):
         with tempfile.TemporaryDirectory() as td:
