@@ -272,9 +272,6 @@ esac
             "firewall.@defaults[0].flow_offloading=0\n"
             "firewall.@defaults[0].flow_offloading_hw=0\n"
         )
-        (self.root / "usr/sbin/fw4").write_text(
-            "NSS_ECM_FLOW_OWNER=/run/nss-ecm-flow-owner\nguarded_start_locked() {\nserialized_restart() {\n"
-        )
         uci = self.bin / "uci"
         uci.write_text("""#!/bin/sh
 set -eu
@@ -293,12 +290,20 @@ case "$cmd" in
 esac
 """)
         uci.chmod(0o755)
+        # Validate the installed fw4 guard marker while executing the same pinned
+        # patched script with only the owner-marker path redirected into the fixture.
+        fw4_process_path = self.tmp / "fw4-process"
+        shutil.copy2(self.fw4_path, fw4_process_path)
+        fw4_text = self.fw4_path.read_text()
+        fixture_marker = f"NSS_ECM_FLOW_OWNER={self.root}/run/nss-ecm-flow-owner"
+        self.assertEqual(fw4_text.count(fixture_marker), 1)
+        self.fw4_path.write_text(fw4_text.replace(fixture_marker, "NSS_ECM_FLOW_OWNER=/run/nss-ecm-flow-owner"))
         hold = self.tmp / "utpl-entered"
         release = self.tmp / "utpl-release"
         self.rules.write_text(FLOWTABLE_RULESET)
         env_fw = self.env.copy()
         env_fw.update({"NSS_TEST_HOLD_FILE": str(hold), "NSS_TEST_RELEASE_FILE": str(release), "NSS_TEST_CREATE_STATE": "1"})
-        fw = subprocess.Popen(["busybox", "ash", str(self.fw4_path), "start"], env=env_fw, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        fw = subprocess.Popen(["busybox", "ash", str(fw4_process_path), "start"], env=env_fw, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         deadline = time.time() + 3
         while not hold.exists() and time.time() < deadline:
             time.sleep(0.02)
@@ -307,7 +312,16 @@ esac
         env_arm["NSS_WIFI_ROOT"] = str(self.root)
         arm = subprocess.Popen(["sh", str(repo_run), "flow-arm"], env=env_arm, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         time.sleep(0.15)
-        self.assertIsNone(arm.poll(), "flow-arm should wait for fw4's lock")
+        arm_status = arm.poll()
+        if arm_status is not None:
+            release.touch()
+            fw_out, fw_err = fw.communicate(timeout=3)
+            arm_out, arm_err = arm.communicate(timeout=3)
+            self.fail(
+                "flow-arm should wait for fw4's lock; "
+                f"status={arm_status}; fw={fw_out!r}/{fw_err!r}; "
+                f"arm={arm_out!r}/{arm_err!r}"
+            )
         release.touch()
         fw_out, fw_err = fw.communicate(timeout=3)
         arm_out, arm_err = arm.communicate(timeout=3)
@@ -327,7 +341,8 @@ esac
             "firewall.@defaults[0].flow_offloading=0\n"
             "firewall.@defaults[0].flow_offloading_hw=0\n"
         )
-        (self.root / "usr/sbin/fw4").write_text(
+        (self.root / "sbin/fw4").parent.mkdir(parents=True, exist_ok=True)
+        (self.root / "sbin/fw4").write_text(
             "NSS_ECM_FLOW_OWNER=/run/nss-ecm-flow-owner\nguarded_start_locked() {\nserialized_restart() {\n"
         )
         self.env["NSS_TEST_SCRIPT_INCLUDE"] = "1"
