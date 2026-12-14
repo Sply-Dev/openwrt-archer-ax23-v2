@@ -23,7 +23,15 @@ set -u
 ROOT=${AX23_STAGE_ROOT:-}
 ROOT=${ROOT%/}
 HERE=$(cd "$(dirname "$0")" 2>/dev/null && pwd)
-TOOLS=${AX23_TOOLS:-$HERE/../ramtest}
+# When the validation tools are copied together directly into /tmp, the
+# ramtest helpers are siblings. AX23_TOOLS can still override this explicitly.
+if [ -n "${AX23_TOOLS:-}" ]; then
+	TOOLS=$AX23_TOOLS
+elif [ -r "$HERE/../ramtest/ax23-ramboot-check.sh" ]; then
+	TOOLS=$HERE/../ramtest
+else
+	TOOLS=$HERE
+fi
 FAILS=0; UNKNOWNS=0
 p() { printf '%s%s' "$ROOT" "$1"; }
 rd() { cat "$(p "$1")" 2>/dev/null; }
@@ -171,6 +179,26 @@ radio_verdict() {
 		unknown "ax23-ramboot-check.sh not found in $TOOLS"
 	fi
 }
+radio_verdict_profile_d() {
+	local v n log
+	[ "$(param debug_mask)" = 0 ] || { radio_verdict; return; }
+	if [ ! -r "$TOOLS/ax23-ramboot-check.sh" ]; then
+		unknown "ax23-ramboot-check.sh not found in $TOOLS"
+		return
+	fi
+	log="${TMPDIR:-/tmp}/ax23-validate-klog.$$"
+	klog > "$log" 2>/dev/null
+	v=$(sh "$TOOLS/ax23-ramboot-check.sh" logcheck "$log"); n=$?
+	rm -f "$log"
+	printf '%s\n' "$v" | grep -E '^(PASS|FAIL|UNKNOWN|NOTE):'
+	case $n in
+		0) pass "per-radio ath11k load verdict from available kernel-log evidence" ;;
+		1) fail "per-radio ath11k load failure reported in kernel log" ;;
+		2) echo "NOT APPLICABLE: per-radio debug-log verdict (intentional debug_mask=0; no ath11k device log lines); this is neither a radio failure nor proof of initialization"
+		   echo "NOTE: Profile D still requires two registered PHYs and ath11k_ahb below; missing debug logs are not treated as success" ;;
+		*) unknown "per-radio ath11k logcheck returned unexpected status $n" ;;
+	esac
+}
 two_radios() {
 	[ "$(phys)" -eq 2 ] && pass "two wiphys registered" || fail "expected 2 wiphys, found $(phys)"
 	mod_loaded ath11k_ahb && pass "ath11k_ahb loaded" || fail "ath11k_ahb not loaded"
@@ -217,10 +245,10 @@ profile() {
 	A) need_ram_root; mtd_readonly_all; stage B; stage C; stage D; no_alloc_fail ;;
 	B) need_ram_root; mtd_readonly_all; debug_mask_ok; two_radios; wifi_nss_off; aps_state off; radio_verdict; m2_floor; no_alloc_fail ;;
 	C) need_ram_root; mtd_readonly_all; debug_mask_ok; two_radios; wifi_nss_off; aps_state on; radio_verdict; m2_floor; no_alloc_fail ;;
-	D) need_ram_root; mtd_readonly_all; two_radios; radio_verdict; m2_floor; no_alloc_fail
+	D) need_ram_root; mtd_readonly_all; two_radios; radio_verdict_profile_d; m2_floor; no_alloc_fail
 	   [ "$(param nss_offload)" = 1 ] && pass "ath11k nss_offload=1" || fail "ath11k nss_offload must be 1 in profile D"
 	   [ "$(cfg nss.general.wifi_activation)" = experimental ] && pass "experimental activation marker" || fail "wifi_activation=experimental missing"
-	   [ "$(rd /proc/sys/dev/nss/n2hcfg/extra_pbuf_core0)" = 800000 ] && pass "extra_pbuf_core0=800000" || fail "extra_pbuf_core0 is not the verified 256 MiB value"
+	   [ "$(rd /proc/sys/dev/nss/n2hcfg/extra_pbuf_core0)" = 802816 ] && pass "extra_pbuf_core0=802816 (ALIGN(800000,4096))" || fail "extra_pbuf_core0 is not the verified 4 KiB-aligned 256 MiB value (expected 802816)"
 	   [ -e "$(p /run/nss-ecm-flow-owner)" ] && pass "ECM flow-ownership guard armed" || fail "ECM flow-ownership guard not armed"
 	   echo "NOTE: OFFLOAD ACTIVE or nss_offload=1 is not datapath proof; use E with before/after counters under identified Wi-Fi WAN flows" ;;
 	E) two_radios; no_alloc_fail

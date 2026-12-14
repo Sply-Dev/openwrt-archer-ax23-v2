@@ -124,7 +124,8 @@ software_flowoffload_check() {
 }
 flow_guard_available() {
 	local fw4
-	fw4="$(path /usr/sbin/fw4)"
+	# OpenWrt firewall4 installs its executable at /sbin/fw4 in this rootfs.
+	fw4="$(path /sbin/fw4)"
 	grep -q '^NSS_ECM_FLOW_OWNER=/run/nss-ecm-flow-owner$' "$fw4" 2>/dev/null &&
 	grep -q '^guarded_start_locked()' "$fw4" 2>/dev/null &&
 	grep -q '^serialized_restart()' "$fw4" 2>/dev/null
@@ -173,11 +174,14 @@ pbuf_check() {
 	extra="$(cat "$root/extra_pbuf_core0" 2>/dev/null || true)"
 	high="$(cat "$root/n2h_high_water_core0" 2>/dev/null || true)"
 	wifi="$(cat "$root/n2h_wifi_pool_buf" 2>/dev/null || true)"
-	[ "$extra" = 800000 ] && [ "$high" = 16336 ] && [ "$wifi" = 0 ] || {
-		say "AX23 IPQ5018 256 MiB pbuf values are not active (extra=$extra high_water=$high wifi_pool=$wifi); refusing ath11k NSS probe"
+	# qca-nss-pbuf requests 800000 bytes. The pinned nss_n2h.c rounds this
+	# to ALIGN(800000, PAGE_SIZE); AX23's 4 KiB kernel therefore reads back
+	# exactly 802816 bytes (196 pages). Do not accept a generic nonzero value.
+	[ "$extra" = 802816 ] && [ "$high" = 16336 ] && [ "$wifi" = 0 ] || {
+		say "AX23 IPQ5018 256 MiB pbuf values are not active (extra=$extra expected=802816 high_water=$high wifi_pool=$wifi); refusing ath11k NSS probe"
 		return 1
 	}
-	say 'AX23 IPQ5018 256 MiB pbuf values verified: extra=800000 high_water=16336 wifi_pool=0'
+	say 'AX23 IPQ5018 256 MiB pbuf values verified: extra=802816 (ALIGN(800000,4096)) high_water=16336 wifi_pool=0'
 }
 
 safe_config_value() {

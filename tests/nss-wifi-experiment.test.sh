@@ -27,7 +27,7 @@ mkdir -p "$root/bin" "$root/tmp/sysinfo" "$root/etc/nss" \
 	"$root/proc" "$root/proc/sys/dev/nss/n2hcfg" "$root/sys/module/ath11k/parameters" \
 	"$root/sys/kernel/debug/qca-dwmac-nss" "$root/sys/class/ieee80211/phy0" \
 	"$root/sys/class/ieee80211/phy1" "$root/lib/nss" "$root/usr/sbin" \
-	"$root/run" "$root/var/run" "$root/sys/kernel/debug/ath11k/ahb0/"
+	"$root/sbin" "$root/run" "$root/var/run" "$root/sys/kernel/debug/ath11k/ahb0/"
 mkdir -p "$root/sys/firmware/devicetree/base/soc@0/nss@40000000"
 : > "$root/sys/firmware/devicetree/base/soc@0/nss@40000000/qcom,wlanredirect-enabled"
 : > "$root/sys/firmware/devicetree/base/soc@0/nss@40000000/qcom,wlan-dataplane-offload-enabled"
@@ -109,7 +109,7 @@ else
 fi
 EOF
 chmod +x "$root/usr/sbin/nss-status"
-printf 'NSS_ECM_FLOW_OWNER=/run/nss-ecm-flow-owner\nguarded_start_locked() {\nserialized_restart() {\n' > "$root/usr/sbin/fw4"
+printf 'NSS_ECM_FLOW_OWNER=/run/nss-ecm-flow-owner\nguarded_start_locked() {\nserialized_restart() {\n' > "$root/sbin/fw4"
 PATH="$root/bin:$PATH"
 export PATH NSS_WIFI_ROOT="$root"
 
@@ -250,10 +250,17 @@ set_runtime
 
 # The 256 MiB IPQ5018 profile is a separate guard from the diagnostic M1/M2
 # gates. It must match the pinned pbuf implementation before ath11k probes.
-echo 800000 > "$root/proc/sys/dev/nss/n2hcfg/extra_pbuf_core0"
+echo 802816 > "$root/proc/sys/dev/nss/n2hcfg/extra_pbuf_core0"
 echo 16336 > "$root/proc/sys/dev/nss/n2hcfg/n2h_high_water_core0"
 echo 0 > "$root/proc/sys/dev/nss/n2hcfg/n2h_wifi_pool_buf"
-check 'AX23 pbuf check accepts the source-defined 256 MiB profile' 0 "$(exit_code pbuf-check)"
+check 'AX23 pbuf check accepts exact ALIGN(800000,4096) readback 802816' 0 "$(exit_code pbuf-check)"
+echo 800000 > "$root/proc/sys/dev/nss/n2hcfg/extra_pbuf_core0"
+out="$(run pbuf-check || true)"
+check 'unrounded requested pbuf value 800000 is rejected' 1 "$(echo "$out" | grep -c 'expected=802816')"
+echo 802817 > "$root/proc/sys/dev/nss/n2hcfg/extra_pbuf_core0"
+out="$(run pbuf-check || true)"
+check 'arbitrary pbuf readback 802817 is rejected' 1 "$(echo "$out" | grep -c 'expected=802816')"
+echo 802816 > "$root/proc/sys/dev/nss/n2hcfg/extra_pbuf_core0"
 echo 4096 > "$root/proc/sys/dev/nss/n2hcfg/n2h_wifi_pool_buf"
 out="$(run pbuf-check || true)"
 check 'pbuf-size negative control blocks an oversized Wi-Fi pool' 1 "$(echo "$out" | grep -c 'refusing ath11k NSS probe')"
@@ -317,11 +324,20 @@ check 'script include refusal creates no reservation' 0 "$(test -e "$root/run/ns
 reset_config
 set_runtime
 rm -f "$root/run/nss-ecm-flow-owner"
-mv "$root/usr/sbin/fw4" "$root/usr/sbin/fw4.unpatched"
+mv "$root/sbin/fw4" "$root/sbin/fw4.unpatched"
 out="$(run flow-arm || true)"
 check 'flow-arm refuses missing fw4 guard support' 1 "$(echo "$out" | grep -c 'pinned firewall4 ECM flowtable guard is not installed')"
 check 'missing fw4 guard creates no owner reservation' 0 "$(test -e "$root/run/nss-ecm-flow-owner" && echo 1 || echo 0)"
-mv "$root/usr/sbin/fw4.unpatched" "$root/usr/sbin/fw4"
+mv "$root/sbin/fw4.unpatched" "$root/sbin/fw4"
+
+reset_config
+set_runtime
+rm -f "$root/run/nss-ecm-flow-owner"
+printf 'NSS_ECM_FLOW_OWNER=/run/nss-ecm-flow-owner\nguarded_start_locked() {\n' > "$root/sbin/fw4"
+out="$(run flow-arm || true)"
+check 'flow-arm rejects fw4 with incomplete guard markers' 1 "$(echo "$out" | grep -c 'pinned firewall4 ECM flowtable guard is not installed')"
+check 'invalid fw4 guard creates no owner reservation' 0 "$(test -e "$root/run/nss-ecm-flow-owner" && echo 1 || echo 0)"
+printf 'NSS_ECM_FLOW_OWNER=/run/nss-ecm-flow-owner\nguarded_start_locked() {\nserialized_restart() {\n' > "$root/sbin/fw4"
 
 reset_config
 set_runtime

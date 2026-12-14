@@ -64,7 +64,8 @@ def tree(root, *, rootfs="tmpfs", phys=2, nss=0, mask=96, wifi_offload=0, writab
     if thermal:
         w("sys/class/thermal/thermal_zone0/temp", "52000\n")
         w("sys/class/thermal/thermal_zone0/type", "cpu-thermal\n")
-    w("uci.txt", f"nss.general.wifi_offload={wifi_offload}\nnss.general.enabled=1\n")
+    w("uci.txt", f"nss.general.wifi_offload={wifi_offload}\nnss.general.enabled=1\nnss.general.wifi_activation=experimental\n")
+    w("run/nss-ecm-flow-owner", "mode=experimental-wifi-nss\n")
     w("dmesg.txt", RUN3.read_text() if dmesg is None else dmesg)
     return root
 
@@ -126,6 +127,38 @@ class ValidateShell(unittest.TestCase):
 
     def test_d_requires_activation_evidence(self):
         self.case(1, "D", nss=1, extra=800000)
+
+    def test_profile_d_debug_mask_zero_is_neutral_but_registration_is_required(self):
+        self.case(0, "D", nss=1, wifi_offload=1, mask=0, extra=802816,
+                  dmesg="[ 1.0] no debug log output\n",
+                  contains=("NOT APPLICABLE: per-radio debug-log verdict", "neither a radio failure nor proof of initialization",
+                            "PASS: two wiphys registered", "PASS: ath11k_ahb loaded", "PROFILE RESULT: PASS"))
+        self.case(1, "D", nss=1, wifi_offload=1, mask=0, phys=1, extra=802816,
+                  contains=("expected 2 wiphys", "PROFILE RESULT: FAIL"))
+        self.case(1, "D", nss=1, wifi_offload=1, mask=0, extra=802816,
+                  dmesg=RUN3.read_text() + "[  500.0] ath11k c000000.wifi: qmi failed to load caldata\n",
+                  contains=("per-radio ath11k load failure reported in kernel log", "PROFILE RESULT: FAIL"))
+
+    def test_profile_d_requires_exact_aligned_pbuf_value(self):
+        for value in (800000, 802817, 819200):
+            self.case(1, "D", nss=1, wifi_offload=1, mask=0, extra=value,
+                      contains=("expected 802816", "PROFILE RESULT: FAIL"))
+
+    def test_validation_scripts_copied_as_siblings_into_tmp(self):
+        for sh in shells():
+            with tempfile.TemporaryDirectory() as td:
+                tool_dir = Path(td) / "tmp"
+                tool_dir.mkdir()
+                validate_copy = tool_dir / "ax23-validate.sh"
+                shutil.copy2(VALIDATE, validate_copy)
+                shutil.copy2(REPO / "tools/ramtest/ax23-ramboot-check.sh", tool_dir / "ax23-ramboot-check.sh")
+                fixture = tree(Path(td) / "root", nss=1, wifi_offload=1, mask=96, extra=802816)
+                env = dict(os.environ, AX23_STAGE_ROOT=str(fixture), TMPDIR=str(fixture))
+                env.pop("AX23_TOOLS", None)
+                result = subprocess.run(sh + [str(validate_copy), "D", "direct-tmp"], capture_output=True,
+                                        text=True, env=env, timeout=60)
+                self.assertEqual(result.returncode, 0, f"{sh}\n{result.stdout[-3000:]}{result.stderr}")
+                self.assertIn("PASS: per-radio ath11k load verdict", result.stdout)
 
     def test_g_refuses_ram_boot(self):
         self.case(1, "G", contains=("installed image",))

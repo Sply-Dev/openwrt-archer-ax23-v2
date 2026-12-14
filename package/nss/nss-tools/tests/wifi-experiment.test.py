@@ -95,9 +95,11 @@ print(Path(sys.argv[-1]).read_bytes().hex(), end='')
 """,
         )
         self.mkdir("lib/nss")
+        self.mkdir("sbin")
+        self.mkdir("usr/sbin")
         self.mkdir("run")
         self.write(
-            "usr/sbin/fw4",
+            "sbin/fw4",
             "NSS_ECM_FLOW_OWNER=/run/nss-ecm-flow-owner\nguarded_start_locked() {\nserialized_restart() {\n",
         )
         (self.path("lib/nss/functions.sh")).write_text(
@@ -116,7 +118,7 @@ print(Path(sys.argv[-1]).read_bytes().hex(), end='')
                 bytes((0, 0, 0, 2)),
             )
             self.mkdir(f"sys/class/ieee80211/phy{i}")
-        self.write("proc/sys/dev/nss/n2hcfg/extra_pbuf_core0", "800000\n")
+        self.write("proc/sys/dev/nss/n2hcfg/extra_pbuf_core0", "802816\n")
         self.write("proc/sys/dev/nss/n2hcfg/n2h_high_water_core0", "16336\n")
         self.write("proc/sys/dev/nss/n2hcfg/n2h_wifi_pool_buf", "0\n")
         self.write(
@@ -220,6 +222,33 @@ print(Path(sys.argv[-1]).read_bytes().hex(), end='')
         late = self.run_script("flow-check")
         self.assertNotEqual(late.returncode, 0)
         self.assertIn("active nft flowtables detected", late.stdout)
+
+    def test_pbuf_check_accepts_only_exact_page_aligned_target_readback(self):
+        result = self.run_script("pbuf-check")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn("extra=802816 (ALIGN(800000,4096))", result.stdout)
+        for value in ("800000", "802817", "819200"):
+            self.write("proc/sys/dev/nss/n2hcfg/extra_pbuf_core0", value + "\n")
+            result = self.run_script("pbuf-check")
+            self.assertNotEqual(result.returncode, 0, f"unexpectedly accepted {value}")
+            self.assertIn("expected=802816", result.stdout)
+
+    def test_flow_guard_is_required_at_root_sbin_with_all_strict_markers(self):
+        result = self.run_script("flow-arm")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.path("run/nss-ecm-flow-owner").unlink()
+        fw4 = self.path("sbin/fw4")
+        fw4.rename(self.path("usr/sbin/fw4"))
+        result = self.run_script("flow-arm")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pinned firewall4 ECM flowtable guard is not installed", result.stdout + result.stderr)
+        self.assertFalse(self.path("run/nss-ecm-flow-owner").exists())
+        self.path("usr/sbin/fw4").rename(fw4)
+        fw4.write_text("NSS_ECM_FLOW_OWNER=/run/nss-ecm-flow-owner\nguarded_start_locked() {\n")
+        result = self.run_script("flow-arm")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pinned firewall4 ECM flowtable guard is not installed", result.stdout + result.stderr)
+        self.assertFalse(self.path("run/nss-ecm-flow-owner").exists())
 
     def test_partial_legacy_arm_is_not_reported_as_prepared(self):
         state = self.read_state()
