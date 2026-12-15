@@ -69,6 +69,28 @@ dump_ethtool_stats() {
 		[ -n "$out" ] && printf '%s\n' "$out"
 	fi
 }
+# dump_cmd FIXTURE LABEL CMD...: a read-only command's output under [LABEL];
+# under a fixture root the FIXTURE file stands in for it. A failing or
+# missing command is UNAVAILABLE, never an empty or zero section.
+dump_cmd() {
+	local fixture=$1 label=$2 out rc
+	shift 2
+	if [ -n "$ROOT" ]; then
+		if [ -n "$fixture" ]; then dump_file "$fixture" "$label"; else echo "UNAVAILABLE: $label"; fi
+		return
+	fi
+	if ! command -v "$1" >/dev/null 2>&1; then
+		echo "UNAVAILABLE: $1 command ($label)"
+		return
+	fi
+	if out=$("$@" 2>&1); then
+		echo "[$label]"
+		printf '%s\n' "$out"
+	else
+		rc=$?
+		echo "UNAVAILABLE: $label (exit $rc)"
+	fi
+}
 # kernel log source: live dmesg, or a fixture file under the fixture root
 klog() { if [ -n "$ROOT" ]; then cat "$(p /dmesg.txt)" 2>/dev/null; else dmesg 2>/dev/null; fi; }
 cfg() {
@@ -159,11 +181,25 @@ evidence() {
 	done
 	# Preserve full driver output. It contains SoC/PDEV identities and counters
 	# not safely enumerable by a narrow grep; never cap before the attached-radio block.
-	for f in drv n2h ipv4 ipv6 wifili; do
+	for f in drv n2h ipv4 ipv6 wifili cpu_load_ubi; do
 		dump_file "/sys/kernel/debug/qca-nss-drv/stats/$f"
 	done
 	sec "read-only Ethernet and switch MIB statistics"
 	for f in eth0 wan lan1; do dump_ethtool_stats "$f"; done
+	for f in eth0 wan lan1; do dump_cmd "/ip-link-$f.txt" "ip -s -s link show dev $f" ip -s -s link show dev "$f"; done
+	sec "Wi-Fi stations (addresses: redact before sharing)"
+	if [ -n "$ROOT" ]; then
+		dump_file "/iw-station-dump.txt" "iw station dump"
+	elif command -v iw >/dev/null 2>&1; then
+		z=0
+		for f in $(iw dev 2>/dev/null | awk '$1 == "Interface" { print $2 }'); do
+			z=1
+			dump_cmd "" "iw dev $f station dump" iw dev "$f" station dump
+		done
+		[ "$z" = 1 ] || echo "UNAVAILABLE: no Wi-Fi interfaces (iw dev)"
+	else
+		echo "UNAVAILABLE: iw command (station dump)"
+	fi
 	sec "flowtables and routing"
 	if [ -n "$ROOT" ]; then cat "$(p /nft-flowtables.txt)" 2>/dev/null || echo "UNAVAILABLE: nft"
 	elif command -v nft >/dev/null 2>&1; then echo "flowtables=$(nft list flowtables 2>/dev/null | grep -c '^[[:space:]]*flowtable ')"

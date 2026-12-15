@@ -312,15 +312,35 @@ def cmd_bench(args):
 
 
 # ------------------------------------------------------------------ offload verdict
+# NSS stats block headers: "<<<<<<<<< INTERNAL: IPQ5018 >>>>>>>>>" as the
+# driver prints them, and the older "<<+ INTERNAL: IPQ5018" capture form.
+BLOCK = re.compile(r"^\s*<+\+?\s*(INTERNAL|ATTACH\s+\d+|PDEV\s+\d+|N2H\s+\d+)\s*:?\s*(.*?)\s*>*\s*$")
+# A section header: "[/sys/...]" or a command label such as "[ethtool -S wan]".
+SECTION = re.compile(r"^\[\s*([^\]\s][^\]]*?)\s*\]$")
+
+
 def counters(text):
-    out, sec, wifili_seen = {}, "", False
+    out, sec, wifili_seen, soc = {}, "", False, ""
     for line in text.splitlines():
-        m = re.match(r"^\[(/[^\]]+)\]$", line)
+        m = SECTION.match(line)
         if m:
             path = m.group(1)
-            sec = "/".join(path.rsplit("/", 2)[-2:]) + "."
-            sec = sec.split("/", 1)[1] if sec.startswith("stats/") else sec
-            wifili_seen = path.endswith("/stats/wifili")
+            if path.startswith("/"):
+                sec = "/".join(path.rsplit("/", 2)[-2:]) + "."
+                sec = sec.split("/", 1)[1] if sec.startswith("stats/") else sec
+            else:
+                sec = path + "."
+            wifili_seen, soc = path.endswith("/stats/wifili"), ""
+            continue
+        bm = BLOCK.match(line) if wifili_seen else None
+        if bm:
+            # IPQ5018 and QCN6122 both label their counters wifili[0]_...:
+            # the SoC block keeps them apart (legacy captures have none).
+            kind = bm[1].split()
+            if kind[0] == "INTERNAL":
+                soc = "internal."
+            elif kind[0] == "ATTACH":
+                soc = f"attach{kind[1]}."
             continue
         if sec and re.match(r"^\s*\d+\s*$", line):  # single-value debugfs file
             out[sec.rstrip(".")] = int(line)
@@ -332,7 +352,7 @@ def counters(text):
         # a distinct radio/PDEV key; duplicate labels are not summed together.
         wm = re.match(r"\s*wifili\[(\d+)\]_(\w+)\s*=\s*(\d+)\b", line) if wifili_seen else None
         if wm:
-            out[f"wifili.pdev{wm[1]}.{wm[2]}"] = int(wm[3])
+            out[f"wifili.{soc}pdev{wm[1]}.{wm[2]}"] = int(wm[3])
         for k, v in re.findall(r"([A-Za-z_][\w./-]*)\s*(?:=|:)\s*(\d+)\b", line):
             if not (wifili_seen and k.startswith("wifili[")):
                 out[sec + k] = int(v)
@@ -356,7 +376,8 @@ def offload_verdict(before, after):
     # Only complete, paired payload counters provide activity evidence.
     # Empty/missing WIFILI blocks (common in OFF captures) stay absent, never 0.
     payload = ("tx_enqueue", "tx_sent_count", "tx_dequeue", "rx_deliverd")
-    keys = {k for k in a.keys() & b.keys() if k.startswith("wifili.pdev") and k.rsplit(".", 1)[-1] in payload}
+    keys = {k for k in a.keys() & b.keys()
+            if re.match(r"wifili\.(?:internal\.|attach\d+\.)?pdev\d+\.", k) and k.rsplit(".", 1)[-1] in payload}
     # Older captures use flat aggregate packet labels. Keep their historical
     # activity classification for compatibility; they still cannot identify a radio.
     if not keys:
@@ -378,29 +399,40 @@ def offload_verdict(before, after):
 def r1_snapshot(text):
     """Parse an E snapshot without collapsing radio/PDEV counter identities."""
     meta = dict(re.findall(r"^([a-z][a-z0-9_]*)=(.*)$", text, re.M))
-    sections, section, identity, attachment = {}, "", "", ""
-    for line in text.splitlines():
-        sm = re.match(r"^\[(/[^\]]+)\]$", line)
+    sections, section, identity, attachment, core = {}, "", "", "", None
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        sm = SECTION.match(line)
         if sm:
-            section = sm[1]
-            identity, attachment = "", ""
-            continue
-        if line.startswith("[ ") and line.endswith("]"):
-            section, identity, attachment = line[2:-1], "", ""
+            section, identity, attachment, core = sm[1], "", "", None
             continue
         if not section:
             continue
-        im = re.match(r"\s*<<\+\s+(INTERNAL|ATTACH\s+\d+|PDEV\s+\d+)(?::|\s+)(.*)", line)
+        # cpu_load_ubi: "Core 0:", "Min Avg Max", then " 1%  9%  30%".
+        cm = re.match(r"^Core\s+(\d+):\s*$", line)
+        if cm:
+            core = cm[1]
+            continue
+        pm = re.match(r"^\s*(\d+)%\s+(\d+)%\s+(\d+)%\s*$", line)
+        if pm and core is not None and i and re.match(r"^\s*Min\s+Avg\s+Max\s*$", lines[i - 1]):
+            for name, v in zip(("min", "avg", "max"), pm.groups()):
+                sections[f"{section}|core{core}|{name}_percent"] = int(v)
+            continue
+        im = BLOCK.match(line)
         if im:
             kind, detail = im.groups()
             kind = kind.strip()
+            kind = " ".join(kind.split())
+            if kind.startswith("N2H"):
+                attachment = identity = kind
+                continue
             if kind.startswith("ATTACH") or kind == "INTERNAL":
                 attachment = f"{kind} {detail.strip()}".strip()
                 identity = attachment
             else:
                 identity = " / ".join(x for x in (attachment, f"{kind} {detail.strip()}".strip()) if x)
             continue
-        cm = re.match(r"\s*([A-Za-z_][\w.-]*)\s*(?:=|:)\s*(\d+)\b", line)
+        cm = re.match(r"\s*([A-Za-z_][\w.\[\]-]*)\s*(?:=|:)\s*(\d+)\b", line)
         if cm:
             # Legacy indexed labels are retained as their own PDEV, while v2
             # block headers supply the stable INTERNAL/ATTACH/PDEV identity.

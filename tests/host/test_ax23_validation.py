@@ -149,6 +149,22 @@ class ValidateShell(unittest.TestCase):
                                      "UNAVAILABLE: ethtool -S eth0",
                                      "fit_sha256=OPERATOR-SUPPLIED-MISSING"), thermal=False)
 
+    def test_load_link_and_station_sections_collected(self):
+        for sh in shells():
+            with tempfile.TemporaryDirectory() as td:
+                root = tree(Path(td))
+                (root / "sys/kernel/debug/qca-nss-drv/stats").mkdir(parents=True, exist_ok=True)
+                (root / "sys/kernel/debug/qca-nss-drv/stats/cpu_load_ubi").write_text(
+                    "CPU Utilization:\nNote: Averaged over 1 second\n\nCore 0:\nMin\tAvg\tMax\n 1%\t 9%\t 30%\n")
+                (root / "ip-link-wan.txt").write_text("3: wan: <UP> mtu 1500\n    RX:  bytes packets\n    10 1\n")
+                (root / "iw-station-dump.txt").write_text("Station xx (on phy1-ap0)\n\ttx retries:\t174\n")
+                r = run(sh, root, "E")
+                msg = f"{sh}\n{r.stdout[-3000:]}{r.stderr}"
+                for c in ("[/sys/kernel/debug/qca-nss-drv/stats/cpu_load_ubi]", " 1%\t 9%\t 30%",
+                          "[ip -s -s link show dev wan]", "[iw station dump]", "tx retries:\t174",
+                          "UNAVAILABLE: ip -s -s link show dev eth0"):
+                    self.assertIn(c, r.stdout, msg)
+
     def test_neg_debug_mask_bit0(self):
         self.case(1, "B", contains=("bit 0x01",), mask=97)
 

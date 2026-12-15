@@ -128,8 +128,15 @@ export TC_OUT="$root/tc.out" UCI_OUT="$root/uci.out"
 # whole suite re-run against busybox applets rather than trusting that the two
 # agree - they do not, on exactly the string handling these parsers lean on.
 run() {
-	NSS_STATUS_ROOT="$root" PATH="$root/bin:$PATH" \
-		"${NSS_TEST_SH:-sh}" "$files/nss-status" "$@"
+	if [ "${tc_function:-0}" = 1 ]; then
+		# A standalone busybox prefers its applet to a PATH stub but not to
+		# a shell function, so nss-status is sourced with tc defined as one.
+		NSS_STATUS_ROOT="$root" PATH="$root/bin:$PATH" TC_STUB="$root/bin/tc" \
+			"${NSS_TEST_SH:-sh}" -c 'tc() { "$TC_STUB" "$@"; }; . "$0"' "$files/nss-status" "$@"
+	else
+		NSS_STATUS_ROOT="$root" PATH="$root/bin:$PATH" \
+			"${NSS_TEST_SH:-sh}" "$files/nss-status" "$@"
+	fi
 }
 
 # A busybox built as a standalone shell runs its own applets and never consults
@@ -141,6 +148,13 @@ run() {
 stubs_honoured=1
 PATH="$root/bin:$PATH" "${NSS_TEST_SH:-sh}" -c 'tc' 2>/dev/null | \
 	grep -q '^STUB$' || stubs_honoured=0
+tc_function=0
+if [ "$stubs_honoured" = 0 ] &&
+   TC_STUB="$root/bin/tc" "${NSS_TEST_SH:-sh}" -c 'tc() { "$TC_STUB" "$@"; }; tc' 2>/dev/null |
+	grep -q '^STUB$'; then
+	tc_function=1
+	stubs_honoured=1
+fi
 json_num() { printf '%s' "$1" | tr ',{' '\n\n' | sed -n "s/^\"$2\"://p" | head -1; }
 port_field() { # port_field <json> <ifnum> <key>
 	printf '%s' "$1" | tr '{' '\n' | grep "\"ifnum\":$2," |
