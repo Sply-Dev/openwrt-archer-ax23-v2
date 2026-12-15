@@ -171,9 +171,9 @@ print(Path(sys.argv[-1]).read_bytes().hex(), end='')
         self.write("nss-status.json", "[" + ",".join(records) + "]\n")
         self.write("run/nss-wifi-experiment.state", "initialized_waiting_for_traffic\n")
 
-    def run_script(self, action):
+    def run_script(self, action, *args):
         return subprocess.run(
-            [shutil.which("sh") or "sh", str(SCRIPT), action],
+            [shutil.which("sh") or "sh", str(SCRIPT), action, *args],
             env=self.env,
             text=True,
             capture_output=True,
@@ -224,12 +224,14 @@ print(Path(sys.argv[-1]).read_bytes().hex(), end='')
         self.assertIn("active nft flowtables detected", late.stdout)
 
     def test_pbuf_check_accepts_only_exact_page_aligned_target_readback(self):
-        result = self.run_script("pbuf-check")
+        for args in [(), ("0",), ("pending",), ("timeout",), ("nack",)]:
+            self.assertNotEqual(self.run_script("pbuf-check", *args).returncode, 0)
+        result = self.run_script("pbuf-check", "1")
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertIn("extra=802816 (ALIGN(800000,4096))", result.stdout)
         for value in ("800000", "802817", "819200"):
             self.write("proc/sys/dev/nss/n2hcfg/extra_pbuf_core0", value + "\n")
-            result = self.run_script("pbuf-check")
+            result = self.run_script("pbuf-check", "1")
             self.assertNotEqual(result.returncode, 0, f"unexpectedly accepted {value}")
             self.assertIn("expected=802816", result.stdout)
 

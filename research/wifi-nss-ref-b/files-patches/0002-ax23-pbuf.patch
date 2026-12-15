@@ -1,0 +1,42 @@
+--- a/files/qca-nss-pbuf.init
++++ b/files/qca-nss-pbuf.init
+@@ -35,6 +35,26 @@
+ soc_is_ipq5018() {
+   tr '\0' '\n' 2> /dev/null < /proc/device-tree/compatible | grep -qx 'qcom,ipq5018'
++}
++
++# Only the AX23 256 MiB path. cat propagates procfs write errors.
++ax23_pools() {
++  local dir=/proc/sys/dev/nss/n2hcfg extra pass
++  [ "$(cat "$dir/n2h_wifi_pool_buf")" = 0 ] || return 1
++  extra=$(cat "$dir/extra_pbuf_core0") || return 1
++  case "$extra" in
++    0) echo 800000 | cat > "$dir/extra_pbuf_core0" || return 1 ;;
++    802816) ;;  # Already allocated, never request a second allocation.
++    *) return 1 ;;
++  esac
++  [ "$(cat "$dir/extra_pbuf_core0")" = 802816 ] || return 1
++  # The old zero Wi-Fi request failed before TX. Preserve the two
++  # watermark operations but leave the firmware Wi-Fi policy alone.
++  for pass in 1 2; do
++    echo 16336 | cat > "$dir/n2h_high_water_core0" || return 1
++  done
++  [ "$(cat "$dir/n2h_high_water_core0")" = 16336 ] || return 1
++  echo 'AX23-pbuf: writes-complete wifi=unchanged'
+ }
+-
++
+ apply_sysctl() {
+   # Where nss-dwmac-up exists (ipq50xx qca-dwmac-nss data plane) it owns ECM:
+@@ -234,5 +254,10 @@
+       # Wi-Fi frames under load, 2048 is the tested fallback.
+     256 | 256m*)
+-      if soc_is_ipq5018; then
++      if [ "$board" = tplink,archer-ax23-v2 ]; then
++        soc_is_ipq5018 && ax23_pools || {
++          logger -s -t "$NAME" "AX23 pbuf operation failed, firmware state uncertain"
++          exit 1
++        }
++      elif soc_is_ipq5018; then
+         extra_pbuf_core0=800000 n2h_high_water_core0=16336 n2h_wifi_pool_buf=0 apply_sysctl
+       else

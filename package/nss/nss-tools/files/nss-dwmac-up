@@ -122,9 +122,14 @@ pbuf_tune() {
     return 0
   fi
   if poll_until 30 nss_core_ready; then
-    /etc/init.d/qca-nss-pbuf start >/dev/null 2>&1 || true
-    PBUF_TUNED=1
-    echo "pbuf pools sized (extra_pbuf_core0=$(sysctl -n dev.nss.n2hcfg.extra_pbuf_core0 2>/dev/null))"
+    local result
+    if result=$(/etc/init.d/qca-nss-pbuf start); then
+      if printf '%s\n' "$result" | grep -Fxq 'AX23-pbuf: writes-complete wifi=unchanged'; then
+        PBUF_TUNED=1
+      fi
+    else
+      echo "WARN: pbuf init failed or skipped"
+    fi
   else
     echo "WARN: NSS core not ready after 30s - pbuf pools stay at their defaults"
   fi
@@ -183,7 +188,11 @@ wifi_load_now() {
     pbuf_tune
   fi
   if [ "$WIFI_ACTIVATION" = experimental ] && [ "$offload" = 1 ]; then
-    /usr/sbin/nss-wifi-experiment pbuf-check || {
+    [ "$PBUF_TUNED" = 1 ] || {
+      echo "ERROR: missing current AX23 pbuf init confirmation; refusing probe"
+      return 1
+    }
+    /usr/sbin/nss-wifi-experiment pbuf-check "$PBUF_TUNED" || {
       echo "ERROR: AX23 Wi-Fi NSS packet-buffer profile did not verify; ath11k was left unprobed"
       return 1
     }

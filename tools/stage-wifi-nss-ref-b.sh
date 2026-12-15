@@ -53,6 +53,7 @@ cp -R "$src/files" "$dst/files"
 # (tests: research/wifi-nss-ref-b/tests/pbuf-ecm-owner.test.py).
 echo "5e3721c7061876a4f994a5feda07038728078311d2b78a3f1b31ba823d6e2d4e  $dst/files/qca-nss-pbuf.init" | sha256sum -c -
 patch -p1 -d "$dst" --no-backup-if-mismatch < "$here/files-patches/0001-qca-nss-pbuf-leave-ecm-to-nss-dwmac-up.patch"
+patch -p1 -d "$dst" --no-backup-if-mismatch < "$here/files-patches/0002-ax23-pbuf.patch"
 for d in build subsys ath ath11k nss nss-extra; do
 	rm -rf "$dst/patches/$d"
 	cp -R "$src/patches/$d" "$dst/patches/$d"

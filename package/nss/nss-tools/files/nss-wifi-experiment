@@ -181,7 +181,12 @@ pbuf_check() {
 		say "AX23 IPQ5018 256 MiB pbuf values are not active (extra=$extra expected=802816 high_water=$high wifi_pool=$wifi); refusing ath11k NSS probe"
 		return 1
 	}
-	say 'AX23 IPQ5018 256 MiB pbuf values verified: extra=802816 (ALIGN(800000,4096)) high_water=16336 wifi_pool=0'
+	# The launcher owns the current init result. Reads alone cannot prove it.
+	[ "${1:-}" = 1 ] || {
+		say 'AX23 pbuf readbacks match but current init result unavailable; refusing ath11k NSS probe'
+		return 1
+	}
+	say 'AX23 IPQ5018 256 MiB pbuf readbacks only: extra=802816 (ALIGN(800000,4096)) high_water=16336 wifi_cache=0 (firmware pool unknown, no Wi-Fi ACK inferred)'
 }
 
 safe_config_value() {
@@ -497,7 +502,7 @@ case "${1:-status}" in
 	flow-check) software_flowoffload_check ;;
 	flow-arm) flow_arm ;;
 	boot-preflight) boot_preflight ;;
-	pbuf-check) pbuf_check ;;
+	pbuf-check) pbuf_check "${2:-}" ;;
 	verify) verify ;;
 	state) [ -n "${2:-}" ] || die 'state requires a value'; set_state "$2" ;;
 	status) status ;;
