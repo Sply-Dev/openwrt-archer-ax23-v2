@@ -20,6 +20,15 @@ messages (it is called during pdev init, under the same serialisation
 as PDEV_INIT), and wait for the ACK with the usual timeout. The existing
 caller already warns per range on error and does not fail the radio.
 
+ab->nss.complete is shared by every synchronous wifili message of the
+SoC. A reply that arrives after its 5 s wait timed out would complete
+the next wait (the next range, or START) with its own status. The reply
+now counts only while ab->nss.buf_cfg_pending is set: it is set before
+the send and cleared by the first reply or when the wait ends, so a late
+reply is ignored. A timeout also stops the remaining ranges, bounding
+the attach delay to one 5 s wait per radio. reinit_completion() before
+every send already discards a reply completed before that send.
+
 Evidence class: SOURCE VERIFIED against nss_wifili_if.h, TARGET COMPILED;
 whether the firmware ever honoured the 8-byte form is HYPOTHESIS; not
 hardware tested.
@@ -27,15 +36,24 @@ hardware tested.
 diff --git a/drivers/net/wireless/ath/ath11k/nss.c b/drivers/net/wireless/ath/ath11k/nss.c
 --- a/drivers/net/wireless/ath/ath11k/nss.c
 +++ b/drivers/net/wireless/ath/ath11k/nss.c
-@@ -374,6 +374,7 @@
- 	case NSS_WIFILI_SOC_RESET_MSG:
- 	case NSS_WIFILI_STOP_MSG:
- 	case NSS_WIFILI_PDEV_DEINIT_MSG:
-+	case NSS_WIFILI_RADIO_BUF_CFG:
+@@ -377,6 +377,16 @@
  		ab->nss.response = response;
  		complete(&ab->nss.complete);
  		break;
-@@ -2787,18 +2788,32 @@
++	case NSS_WIFILI_RADIO_BUF_CFG:
++		/* A reply after its wait timed out must not complete the wait
++		 * of the next command on this SoC.
++		 */
++		if (!READ_ONCE(ab->nss.buf_cfg_pending))
++			break;
++		WRITE_ONCE(ab->nss.buf_cfg_pending, false);
++		ab->nss.response = response;
++		complete(&ab->nss.complete);
++		break;
+ 
+ 	case NSS_WIFILI_PEER_CREATE_MSG:
+ 		if (response != NSS_CMN_RESPONSE_EMSG)
+@@ -2787,21 +2797,37 @@
  	buf_cfg->range = range;
  	buf_cfg->buf_cnt = buf_sz;
  
@@ -51,6 +69,7 @@ diff --git a/drivers/net/wireless/ath/ath11k/nss.c b/drivers/net/wireless/ath/at
 +
 +	reinit_completion(&ar->ab->nss.complete);
 +	ar->ab->nss.response = ATH11K_NSS_MSG_ACK;
++	WRITE_ONCE(ar->ab->nss.buf_cfg_pending, true);
  
  	status = nss_wifili_tx_msg(ar->nss.ctx, wlmsg);
  	if (status != NSS_TX_SUCCESS) {
@@ -71,3 +90,29 @@ diff --git a/drivers/net/wireless/ath/ath11k/nss.c b/drivers/net/wireless/ath/at
  			   range, buf_sz, ar->nss.if_num, ar->nss.ctx);
  	}
  
++	WRITE_ONCE(ar->ab->nss.buf_cfg_pending, false);
+ 	kfree(wlmsg);
+ 	return ret;
+ }
+@@ -3391,6 +3417,9 @@
+ 		if (ret && ath11k_nss_256m_enabled(ab))
+ 			ath11k_warn(ab, "NSS 256 MiB: TX desc radio limit send failed, range=%d error=%d\n",
+ 				    i, ret);
++		/* No reply: stop here rather than wait 5 s per range. */
++		if (ret == -ETIMEDOUT)
++			break;
+ 	}
+ 
+ 	return 0;
+diff --git a/drivers/net/wireless/ath/ath11k/nss.h b/drivers/net/wireless/ath/ath11k/nss.h
+--- a/drivers/net/wireless/ath/ath11k/nss.h
++++ b/drivers/net/wireless/ath/ath11k/nss.h
+@@ -237,6 +237,8 @@
+ 	bool debug_mode;
+ 	/* Completion to nss message response */
+ 	struct completion complete;
++	/* a RADIO_BUF_CFG reply is awaited; a late one is ignored */
++	bool buf_cfg_pending;
+ 	/* Response to nss messages are stored here on msg callback
+ 	* used only in contention free messages during init */
+ 	int response;
