@@ -1,14 +1,15 @@
 --- a/root/sbin/fw4
 +++ b/root/sbin/fw4
-@@ -5,6 +5,7 @@ set -o pipefail
+@@ -5,6 +5,8 @@ set -o pipefail
  MAIN=/usr/share/firewall4/main.uc
  LOCK=/var/run/fw4.lock
  STATE=/var/run/fw4.state
 +NSS_ECM_FLOW_OWNER=/run/nss-ecm-flow-owner
++NSS_ECM_DEBUGFS=/sys/kernel/debug/ecm
  VERBOSE=
  
  [ -e /dev/stdin ] && STDIN=/dev/stdin || STDIN=/proc/self/fd/0
-@@ -16,28 +17,175 @@ die() {
+@@ -16,28 +18,205 @@ die() {
  	exit 1
  }
  
@@ -67,6 +68,35 @@
 +# is the experimental Wi-Fi NSS owner and keeps every check.
 +nss_ecm_wired_only() {
 +	[ "$(cat "$NSS_ECM_FLOW_OWNER" 2>/dev/null)" = mode=wired-ecm ]
++}
++
++# Wired mode allows script includes, and one may create a flowtable after the
++# ruleset check. Ownership then moves to the flowtable: both ECM front ends
++# stop taking flows and ECM decelerates the flows it holds, which return to
++# the host path and the flowtable. The marker goes, so fw4 is unguarded until
++# the next boot (where nss-dwmac-up sees the flowtable and leaves ECM out).
++# Flows set up between the script's flowtable and this hand-over are split
++# between the two paths, each flow on one of them, until the defunct.
++nss_ecm_yield_to_flowtable() {
++	local f
++	nss_ecm_wired_only || return 0
++	nft list flowtables 2>/dev/null | grep -q '^[[:space:]]*flowtable[[:space:]]' || return 0
++	for f in front_end_ipv4_stop front_end_ipv6_stop; do
++		[ -e "$NSS_ECM_DEBUGFS/$f" ] || [ "$f" = front_end_ipv6_stop ] || {
++			echo "NSS ECM: a firewall script created an nft flowtable but ECM could not be stopped ($f missing); both own flow acceleration - reboot" >&2
++			return 1
++		}
++		[ ! -e "$NSS_ECM_DEBUGFS/$f" ] || echo 1 > "$NSS_ECM_DEBUGFS/$f" || {
++			echo "NSS ECM: a firewall script created an nft flowtable but $f could not be set; both own flow acceleration - reboot" >&2
++			return 1
++		}
++	done
++	echo 1 > "$NSS_ECM_DEBUGFS/ecm_db/defunct_all" || {
++		echo "NSS ECM: ECM stopped but its accelerated flows could not be defuncted; reboot" >&2
++		return 1
++	}
++	rm -f "$NSS_ECM_FLOW_OWNER"
++	echo "NSS ECM: a firewall script created an nft flowtable; ECM stopped and handed flow acceleration to it until reboot" >&2
 +}
 +
 +nss_ecm_flowtable_conflict() {
@@ -157,6 +187,7 @@
 +	fi
 +	rm -f "$backup"
 +	ACTION=includes utpl -S "$MAIN"
++	nss_ecm_yield_to_flowtable
 +}
 +
  start() {
@@ -202,7 +233,7 @@
  }
  
  print() {
-@@ -48,29 +196,27 @@ print() {
+@@ -48,29 +227,27 @@ print() {
  stop() {
  	{
  		flock -x 1000
@@ -245,7 +276,7 @@
  }
  
  lookup() {
-@@ -105,9 +251,7 @@ case "$1" in
+@@ -105,9 +282,7 @@ case "$1" in
  		flush
  	;;
  	restart)

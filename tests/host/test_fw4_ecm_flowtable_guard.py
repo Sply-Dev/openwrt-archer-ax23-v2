@@ -55,9 +55,12 @@ class Fw4OwnershipGuardTests(unittest.TestCase):
             "LOCK=/var/run/fw4.lock": f"LOCK={self.root}/var/run/fw4.lock",
             "STATE=/var/run/fw4.state": f"STATE={self.root}/var/run/fw4.state",
             "NSS_ECM_FLOW_OWNER=/run/nss-ecm-flow-owner": f"NSS_ECM_FLOW_OWNER={self.root}/run/nss-ecm-flow-owner",
+            "NSS_ECM_DEBUGFS=/sys/kernel/debug/ecm": f"NSS_ECM_DEBUGFS={self.tmp}/ecm",
         }
         text = self.fw4_path.read_text()
         for old, new in replacements.items():
+            if old.startswith("NSS_ECM_DEBUGFS=") and old not in text:
+                continue  # patches before the wired hand-over (negative control)
             self.assertEqual(text.count(old), 1, old)
             text = text.replace(old, new)
         self.fw4_path.write_text(text)
@@ -95,7 +98,12 @@ class Fw4OwnershipGuardTests(unittest.TestCase):
         utpl.write_text("""#!/bin/sh
 set -eu
 case "${ACTION:-}" in
-  includes) exit 0 ;;
+  includes)
+    # A firewall script include that creates its own flowtable.
+    if [ "${NSS_TEST_SCRIPT_ADDS_FLOWTABLE:-0}" = 1 ]; then
+      printf 'table inet custom {\n\tflowtable ft2 {\n\t}\n}\n' > "$NSS_TEST_LIVE_FLOWTABLES"
+    fi
+    exit 0 ;;
   start|print)
     if [ "${ACTION:-}" = start ] && [ "${NSS_TEST_CREATE_STATE:-0}" = 1 ]; then
       : > "$NSS_TEST_STATE_PATH"
@@ -416,6 +424,60 @@ esac
         result = self.run_fw4("start")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("type=script include", result.stderr)
+
+    # Wired mode: a script include that creates a flowtable after the ruleset check.
+    def ecm_debugfs(self, ipv6=True):
+        d = self.tmp / "ecm"
+        (d / "ecm_db").mkdir(parents=True)
+        names = ["front_end_ipv4_stop", "ecm_db/defunct_all"] + (["front_end_ipv6_stop"] if ipv6 else [])
+        for n in names:
+            (d / n).write_text("0\n")
+        return d
+
+    def hand_over(self, ipv6):
+        d = self.ecm_debugfs(ipv6)
+        self.marker.write_text("mode=wired-ecm\n")
+        self.env["NSS_TEST_SCRIPT_INCLUDE"] = "1"
+        self.env["NSS_TEST_SCRIPT_ADDS_FLOWTABLE"] = "1"
+        result = self.run_fw4("start")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("handed flow acceleration to it until reboot", result.stderr)
+        for n in ["front_end_ipv4_stop", "ecm_db/defunct_all"] + (["front_end_ipv6_stop"] if ipv6 else []):
+            self.assertEqual((d / n).read_text().strip(), "1", n)
+        self.assertFalse(self.marker.exists())
+
+    def test_wired_script_flowtable_hands_ownership_to_the_flowtable(self):
+        self.hand_over(ipv6=True)
+
+    def test_wired_script_flowtable_hand_over_without_ipv6_front_end(self):
+        self.hand_over(ipv6=False)
+
+    def test_wired_script_flowtable_without_ecm_control_is_reported(self):
+        self.marker.write_text("mode=wired-ecm\n")
+        self.env["NSS_TEST_SCRIPT_INCLUDE"] = "1"
+        self.env["NSS_TEST_SCRIPT_ADDS_FLOWTABLE"] = "1"
+        result = self.run_fw4("start")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("both own flow acceleration", result.stderr)
+        self.assertTrue(self.marker.exists())
+
+    def test_wired_script_without_flowtable_leaves_ecm_alone(self):
+        d = self.ecm_debugfs()
+        self.marker.write_text("mode=wired-ecm\n")
+        self.env["NSS_TEST_SCRIPT_INCLUDE"] = "1"
+        result = self.run_fw4("start")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((d / "front_end_ipv4_stop").read_text(), "0\n")
+        self.assertEqual(self.marker.read_text(), "mode=wired-ecm\n")
+
+    def test_experimental_owner_never_hands_over(self):
+        d = self.ecm_debugfs()
+        self.marker.write_text("mode=experimental-wifi-nss\n")
+        self.env["NSS_TEST_SCRIPT_ADDS_FLOWTABLE"] = "1"
+        result = self.run_fw4("start")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((d / "front_end_ipv4_stop").read_text(), "0\n")
+        self.assertTrue(self.marker.exists())
 
     def include_ruleset(self, *paths):
         return "table inet fw4 {\n" + "".join(f'\tinclude "{p}"\n' for p in paths) + "}\n"
