@@ -1,0 +1,11 @@
+# Draft Issue #10 update — not posted
+
+The Dec 15 integration is complete locally on `research/dec15-nss-performance-integration` (`571572c`). It combines the schema-v2 telemetry collector/reporter, reproducible analysis of the existing 24 snapshots, the pbuf correctness policy and the datapath/ring diagnostic runbooks. The clean Ubuntu WSL integrated host run passed 185/185 host tests and 19/19 package tests, with no failures, errors or skips; shell negative controls, ECM ownership checks, all 12 snapshot pairs and analysis reproducibility also passed.
+
+The pbuf correction stops treating the rejected `n2h_wifi_pool_buf=0` request/cache readback as firmware confirmation. It leaves the firmware-default Wi-Fi pool unchanged and preserves `extra_pbuf_core0=802816` and high-water `16336`. The accepted OFF and ON-3b artifacts, activation gates, ECM/firewall ownership, and 512/512 TCL configuration remain unchanged. No target build or new hardware run was performed for this integration.
+
+The supplied ON-3b evidence still shows the 5 GHz GMAC RX/LAN1 TX ratios near 1.776, rising OCM payload allocation-failure counters, flat DDR failure counts, and reported peaks above 900 Mbps followed by drops near 400 Mbps. Those peaks are not sustained throughput measurements; OCM misses are not packet-loss evidence, and the datapath cause remains unresolved. The captures came from AX21 v5 with RTL8367S-VB, so they do not prove behavior on AX23 v2 with RTL8367S.
+
+Recommended next data from the unchanged baseline: synchronized one-second receiver throughput and before/after schema-v2 snapshots during 5 GHz ON, plus full `ethtool -S` for eth0/wan/lan1 and CPU-port/pause/class/octet counters, with 2.4 GHz ON and OFF controls. Please also capture complete external QCN6122 ring/descriptor/RXDMA/WBM/REO counters during any reproducible dip. Keep the 512/512 rings and pbuf policy fixed during these diagnostics. The QCN6122-only 1024-entry TCL candidate remains NO-GO until repeated active-ring pressure is measured and firmware compatibility is confirmed.
+
+Draft references: `AX23-DEC15-MAINTAINER-HANDOVER-DRAFT.md`, `AX23-DEC15-INTEGRATED-VALIDATION.md`. This is a draft only; nothing has been posted.
