@@ -20,7 +20,22 @@ check() {
 		fail=1
 	fi
 }
-run() { NSS_WIFI_ROOT="$root" NSS_TEST_FW_VERSION="${NSS_TEST_FW_VERSION:-NSS.FW.12.2-156-MP.R}" NSS_TEST_STATE_WRITE_FAIL="${NSS_TEST_STATE_WRITE_FAIL:-0}" sh "$script" "$@" 2>&1; }
+run() {
+	if [ "${NSS_TEST_SH_KIND:-}" = busybox-ash ]; then
+		# BusyBox ash resolves built-in applets ahead of PATH entries. Source the
+		# product script with an mv function so the injected state-write failure
+		# reaches the same fixture stub used by dash.
+		NSS_WIFI_ROOT="$root" NSS_TEST_FW_VERSION="${NSS_TEST_FW_VERSION:-NSS.FW.12.2-156-MP.R}" \
+		NSS_TEST_STATE_WRITE_FAIL="${NSS_TEST_STATE_WRITE_FAIL:-0}" busybox ash -c '
+			script=$1; shift
+			mv() { "$NSS_WIFI_ROOT/bin/mv" "$@"; }
+			. "$script" "$@"
+		' nss-test "$script" "$@" 2>&1
+	else
+		NSS_WIFI_ROOT="$root" NSS_TEST_FW_VERSION="${NSS_TEST_FW_VERSION:-NSS.FW.12.2-156-MP.R}" \
+		NSS_TEST_STATE_WRITE_FAIL="${NSS_TEST_STATE_WRITE_FAIL:-0}" sh "$script" "$@" 2>&1
+	fi
+}
 exit_code() { if run "$@" >/dev/null 2>&1; then printf '0'; else printf '%s' "$?"; fi; }
 uci_file="$root/tmp/uci.db"
 mkdir -p "$root/bin" "$root/tmp/sysinfo" "$root/etc/nss" \
