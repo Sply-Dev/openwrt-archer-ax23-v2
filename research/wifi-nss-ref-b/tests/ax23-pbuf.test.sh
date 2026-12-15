@@ -57,3 +57,39 @@ for scenario in normal reused rejected partial nack timeout invalid stale skippe
   test "$(command cat n2h_wifi_pool_buf)" = "$([ "$scenario" = invalid ] && echo 32 || echo 0)"
   echo "PASS $scenario"
 done
+
+# Wired-only AX23 (wifi_offload=0): nss-dwmac-up's pbuf_tune still runs this
+# init, and the pools must be sized whatever the ath11k offload state; other
+# boards keep the reference behaviour (no ath11k offload, no pools).
+sed -n '/^apply_nss_config() {/,/^}/p' files/qca-nss-pbuf.init |
+  sed -e "s@/sys/module/ath11k/parameters/nss_offload@$tmp/nss_offload@g" \
+      -e "s@/proc/sys/dev/nss/rps@$tmp/rps@g" > apply
+. ./apply
+NAME=qca-nss-pbuf
+logger() { :; }
+sysctl() { :; }
+uci() { return 1; }
+config_load() { :; }
+config_get() { eval "$1=\${4:-}"; }
+config_get_bool() { eval "$1=\${4:-0}"; }
+uci_get() { echo auto; }
+soc_is_ipq5018() { return 0; }
+set_n2h_queue_limit() { :; }
+set_pcp_high_fraction() { :; }
+ax23_pools() { echo pools >> calls; echo 'AX23-pbuf: writes-complete wifi=unchanged'; }
+apply_sysctl() { echo apply_sysctl >> calls; }
+board_name() { echo "$test_board"; }
+awk() { echo 182176; }  # MemTotal in kB of the AX23 (256 MiB profile)
+for case in ax23:missing:nss ax23:0:nss ax23:1:nss ax23:missing:nonss other:missing:nss other:0:nss; do
+  test_board=${case%%:*}; rest=${case#*:}; param=${rest%%:*}; nss=${rest#*:}
+  [ "$test_board" = ax23 ] && test_board=tplink,archer-ax23-v2 || test_board=xiaomi,ax3000t
+  rm -f nss_offload calls; rm -rf rps
+  [ "$param" = missing ] || echo "$param" > nss_offload
+  [ "$nss" = nss ] && mkdir rps
+  rc=0; ( apply_nss_config ) > out || rc=$?
+  case "$case" in
+    ax23:missing:nss|ax23:0:nss|ax23:1:nss) test "$rc" = 0; test "$(command cat calls)" = pools; grep -qx 'AX23-pbuf: writes-complete wifi=unchanged' out ;;
+    *) test "$rc" = 1; test ! -e calls ;;
+  esac
+  echo "PASS wired $case"
+done

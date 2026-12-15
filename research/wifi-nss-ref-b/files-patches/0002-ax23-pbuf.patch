@@ -1,10 +1,9 @@
 --- a/files/qca-nss-pbuf.init
 +++ b/files/qca-nss-pbuf.init
-@@ -35,6 +35,26 @@
- soc_is_ipq5018() {
+@@ -36,6 +36,26 @@ soc_is_ipq5018() {
    tr '\0' '\n' 2> /dev/null < /proc/device-tree/compatible | grep -qx 'qcom,ipq5018'
-+}
-+
+ }
+ 
 +# Only the AX23 256 MiB path. cat propagates procfs write errors.
 +ax23_pools() {
 +  local dir=/proc/sys/dev/nss/n2hcfg extra pass
@@ -23,12 +22,39 @@
 +  done
 +  [ "$(cat "$dir/n2h_high_water_core0")" = 16336 ] || return 1
 +  echo 'AX23-pbuf: writes-complete wifi=unchanged'
- }
--
++}
 +
  apply_sysctl() {
    # Where nss-dwmac-up exists (ipq50xx qca-dwmac-nss data plane) it owns ECM:
-@@ -234,5 +254,10 @@
+   # it loads it after the VLAN, PPPoE and DSA managers and the LAN bridge, and
+@@ -119,18 +139,19 @@ apply_nss_config() {
+   local auto_scale num_cpus
+   local hash_bitmap
+ 
+-  if [ ! -r /sys/module/ath11k/parameters/nss_offload ]; then
++  if [ "$(board_name)" = tplink,archer-ax23-v2 ]; then
++    # AX23: nss-dwmac-up sizes the pools for the wired plane as well, so a
++    # wired-only boot (wifi_offload=0, ath11k on the host path) gets the
++    # same 802816 / 16336 and the firmware's own Wi-Fi pool.
++    :
++  elif [ ! -r /sys/module/ath11k/parameters/nss_offload ]; then
+     # Expected during boot: with Wi-Fi offload the ath11k modules are loaded
+     # late, by nss-dwmac-up, which re-runs this script afterwards. Only say
+     # something when nobody is going to come back for us.
+     [ "$(uci -q get nss.general.wifi_offload)" = 1 ] ||
+       logger -t $NAME "Module parameter '/sys/module/ath11k/parameters/nss_offload' does NOT exist. Skipping applying wifi nss configs"
+     exit 1
+-  fi
+-
+-  enable_nss_offload=$(cat /sys/module/ath11k/parameters/nss_offload)
+-
+-  if [ "$enable_nss_offload" -ne "1" ]; then
++  elif [ "$(cat /sys/module/ath11k/parameters/nss_offload)" -ne "1" ]; then
+     logger -t $NAME -s user.warn "Module parameter 'nss_offload=0'. Skipping applying wifi nss configs"
+     exit 1
+   fi
+@@ -233,7 +254,12 @@ apply_nss_config() {
+       # bottomed at 2 MB available with 2048. If a 256 MB board does drop
        # Wi-Fi frames under load, 2048 is the tested fallback.
      256 | 256m*)
 -      if soc_is_ipq5018; then
@@ -40,3 +66,4 @@
 +      elif soc_is_ipq5018; then
          extra_pbuf_core0=800000 n2h_high_water_core0=16336 n2h_wifi_pool_buf=0 apply_sysctl
        else
+         extra_pbuf_core0=3100000 n2h_high_water_core0=30258 n2h_wifi_pool_buf=4096 apply_sysctl
