@@ -64,7 +64,9 @@ if [ "$MODE" = logcheck ]; then
 	# Replay a saved UART/dmesg log: sh ax23-ramboot-check.sh logcheck FILE
 	[ -r "${2:-}" ] || { echo "usage: $0 logcheck FILE" >&2; exit 64; }
 	v=$(ath11k_load_verdict < "$2"); n=$?; [ -n "$v" ] && echo "$v"
-	case "$v" in *"ath11k "*) ;; *) echo "UNKNOWN: no ath11k device lines in $2 (debug_mask 0x60 not set, or log incomplete)"; echo "SUMMARY: failures=$n unknown=1"; exit 2;; esac
+	# A verdict needs a PASS or FAIL for a device; NOTE lines alone (e.g. the
+	# "qmi ignore" line that debug_mask=0 still prints) prove nothing.
+	case "$v" in *"PASS: ath11k "*|*"FAIL: ath11k "*) ;; *) echo "UNKNOWN: no ath11k load verdict in $2 (debug_mask 0x60 not set, or log incomplete)"; echo "SUMMARY: failures=$n unknown=1"; exit 2;; esac
 	echo "SUMMARY: failures=$n"; [ "$n" -eq 0 ] && exit 0; exit 1
 fi
 mask() { sed -E 's/([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}/xx:xx:xx:xx:xx:xx/g'; }

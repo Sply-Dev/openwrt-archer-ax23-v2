@@ -171,6 +171,16 @@ def main():
         for sname, sh in shs:
             r = run(sh, empty)
             ok(r.returncode == 2 and "UNKNOWN" in r.stdout, f"[{sname}] empty log is UNKNOWN (rc=2), never PASS")
+            # debug_mask=0 (Sply, bootlog-9Wi1RiFi): the only ath11k device line is
+            # the "qmi ignore" NOTE. A NOTE is not a load verdict.
+            note_only = pathlib.Path(td) / "note-only.log"
+            note_only.write_text("\n".join([
+                "[   21.577253] memory profile low (the build's default, 177 MB)",
+                k(QCN, "qmi ignore invalid mem req type 10", "28.962162"),
+                "[   29.100000] br-lan: port 1(lan1) entered forwarding state"]) + "\n")
+            r = run(sh, note_only)
+            ok(r.returncode == 2 and "UNKNOWN" in r.stdout and "NOTE: ath11k" in r.stdout,
+               f"[{sname}] NOTE-only log (debug_mask=0) is UNKNOWN (rc={r.returncode}), never PASS")
             r = run(sh, pathlib.Path(td) / "does-not-exist.log")
             ok(r.returncode == 64, f"[{sname}] unreadable log path is a usage error")
     # static guard: the old over-broad grep must be gone, safety gates untouched
