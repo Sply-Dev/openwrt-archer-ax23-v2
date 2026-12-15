@@ -45,7 +45,9 @@ SOURCE VERIFIED defects:
    after it wrote the topology. Now the disable runs first, once, with its
    comment. The two later duplicate disables are removed.
 2. **AX23 is DSA-only.**
-   - The AX23 v2 switch is the RTL8367S-VB, family D (chip 0x6642).
+   - AX23 v2 units carry either an RTL8367S (family C, switch ID 0x6367) or an
+     RTL8367S-VB (family D, chip 0x6642). The rule applies to both. The Dec 15
+     captures are family D only (Sply: AX21 v5 hardware).
    - The `vlan-trunk` fallback migrates the network to a trunk that
      `nss-dwmac.init` later refuses on family C (`identify=1`, switch ID 0x6367
      per Sply). That refusal comes after the network has already been migrated.
