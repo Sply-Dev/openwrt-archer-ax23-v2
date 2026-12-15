@@ -101,7 +101,16 @@ def tree(root, *, lan=LAN_UP, addr="9: br-lan    inet 192.168.1.1/24 brd 192.168
 
 def run(sh, root, *args):
     env = dict(os.environ, AX23_STAGE_ROOT=str(root), PATH=f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}")
-    return subprocess.run(sh + [str(DIAG), *args], capture_output=True, text=True, env=env, timeout=60)
+    if sh == ["busybox", "ash"]:
+        # This BusyBox build runs applets in preference to PATH commands, so
+        # bare `ip` can escape the fixture and inspect the host network. Define
+        # the same command stub as a shell function while sourcing the script.
+        cmd = ["busybox", "ash", "-c",
+               'ip() { "$AX23_STAGE_ROOT/bin/ip" "$@"; }; . "$0" "$@"',
+               str(DIAG), *args]
+    else:
+        cmd = sh + [str(DIAG), *args]
+    return subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=60)
 
 
 def sigs(out):
