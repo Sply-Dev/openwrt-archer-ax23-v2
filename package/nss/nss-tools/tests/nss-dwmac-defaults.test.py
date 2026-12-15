@@ -443,6 +443,34 @@ json_cleanup() { :; }
     r = run_dsa('tplink,archer-ax23-v2', dict(b3000, **{'nss.general.wifi_offload': '1'}))
     check(r, {'nss.general.wifi_offload': '1'}, 'AX23 preserves an existing explicit Wi-Fi setting')
 
+    # AX23 v2 is DSA only: with no rtl8365mb bound (a late probe) the trunk
+    # migration must not run - network untouched, script kept for the next boot.
+    (tmp / 'mdio' / 'qca8k').rename(tmp / 'mdio' / 'qca8k.off')
+    state_file = tmp / 'state.json'
+    state_file.write_text(json.dumps(b3000))
+    env = dict(os.environ, TEST_BOARD='tplink,archer-ax23-v2', UCI_STATE=str(state_file),
+               PATH=str(tmp) + ':' + os.environ['PATH'])
+    done = subprocess.run([shell, str(tmp / 'defaults-dsa.sh')], env=env, capture_output=True, text=True)
+    assert done.returncode != 0, ('AX23 without DSA must keep the script', done.returncode)
+    assert json.loads(state_file.read_text()) == b3000, 'AX23 without DSA must not touch uci'
+    (tmp / 'mdio' / 'qca8k.off').rename(tmp / 'mdio' / 'qca8k')
+    r = run_dsa('tplink,archer-ax23-v2', b3000)
+    check(r, {'nss.general.topology': 'dsa'}, 'AX23 with rtl8365mb bound takes dsa')
+
+    # The ipq807x qca-nss-drv init is disabled on every run, also when a kept
+    # config already names the topology (sysupgrade with settings).
+    init_log = tmp / 'init.log'
+    init = tmp / 'qca-nss-drv.init'
+    init.write_text('#!/bin/sh\necho "$*" >> %s\n' % init_log)
+    init.chmod(0o755)
+    (tmp / 'defaults-init.sh').write_text(
+        (tmp / 'defaults-dsa.sh').read_text().replace('/etc/init.d/qca-nss-drv', str(init)))
+    for topo in ('dsa', 'vlan-trunk'):
+        init_log.unlink(missing_ok=True)
+        r = run('tplink,archer-ax23-v2', dict(b3000, **{'nss.general.topology': topo}), 'defaults-init.sh')
+        assert init_log.read_text() == 'disable\n', (topo, 'qca-nss-drv init not disabled')
+        assert r['nss.general.topology'] == topo
+
     # A value set by hand still wins, in either direction.
     r = run_dsa('glinet,gl-b3000', dict(b3000, **{'nss.general.wifi_offload': '0'}))
     check(r, {'nss.general.wifi_offload': '0'}, 'hand-set wifi_offload=0 kept')

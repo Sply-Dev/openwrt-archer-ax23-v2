@@ -322,6 +322,15 @@ nss_dwmac_board_defaults() {
 	[ "$1" != tplink,archer-ax23-v2 ] || wifi_offload='0'
 }
 
+# qca-nss-drv's own init does nothing but interrupt affinity and firmware
+# RPS, from a table written for a quad-core ipq807x, at START=94 - before
+# the plane is armed, so the interrupts it wants do not exist yet and the
+# CPU 2/3 writes fail on this SoC. nss-irq-affinity does the same job from
+# nss-dwmac-up, after the arm, so keep the driver's version out of the way.
+# Before the topology check: a sysupgrade that keeps the settings keeps the
+# topology but brings the package's enabled init back.
+[ -x /etc/init.d/qca-nss-drv ] && /etc/init.d/qca-nss-drv disable
+
 [ -n "$(uci -q get nss.general.topology)" ] && exit 0
 
 # C-3PO: a board whose switch is driven by qca8k, rtl8365mb or an8855 gets the dsa
@@ -358,7 +367,6 @@ wifi_fw_memory_mode_2() {
 	return 0
 }
 if c3po_switch_bound; then
-	[ -x /etc/init.d/qca-nss-drv ] && /etc/init.d/qca-nss-drv disable
 	[ -n "$(uci -q get nss.general.enabled)" ] || uci set nss.general.enabled='1'
 	if [ -z "$(uci -q get nss.general.wifi_offload)" ]; then
 		if [ "$(board_name)" = tplink,archer-ax23-v2 ]; then
@@ -392,18 +400,20 @@ if c3po_switch_bound; then
 fi
 
 board="$(board_name)"
+# AX23 v2: DSA only. Its trunk entry re-arms the switch through
+# rtl8367s-nss, which knows family D alone, and the network migration below
+# runs before the plane can refuse a family C switch, leaving eth0.1/eth0.2
+# on a DSA conduit. A switch driver that has not bound yet is tried again
+# at the next boot (a non-zero exit keeps this script).
+if [ "$board" = tplink,archer-ax23-v2 ]; then
+	logger -t nss "topology: no rtl8365mb DSA switch bound on the AX23 v2; network left as it is, retried at the next boot"
+	exit 1
+fi
 known_board=1
 if ! nss_dwmac_board_defaults "$board"; then
 	known_board=0
 	logger -t nss "no NSS switch defaults for board '$board' - set nss.general.{vtu,switch_args} by hand (see README.ipq50xx.md)"
 fi
-
-# qca-nss-drv's own init does nothing but interrupt affinity and firmware
-# RPS, from a table written for a quad-core ipq807x, at START=94 - before
-# the plane is armed, so the interrupts it wants do not exist yet and the
-# CPU 2/3 writes fail on this SoC. nss-irq-affinity does the same job from
-# nss-dwmac-up, after the arm, so keep the driver's version out of the way.
-[ -x /etc/init.d/qca-nss-drv ] && /etc/init.d/qca-nss-drv disable
 
 # Defaults for the ipq50xx plane (the config file itself ships with
 # qca-nss-drv; only fill what is not set).
