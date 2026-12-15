@@ -97,7 +97,8 @@ patched; listed for the maintainers in the handover.
 
 ## C5. Patch 10 (RADIO_BUF_CFG length and ACK)
 
-See `AX23-NSS-MESSAGE-ABI-REVIEW.md`.
+See `AX23-NSS-MESSAGE-ABI-REVIEW.md`. This includes the stale-reply fix,
+`d9c4735`.
 
 ## Targeted ARM64 build
 

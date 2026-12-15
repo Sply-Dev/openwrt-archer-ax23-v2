@@ -90,15 +90,58 @@ Not HARDWARE VERIFIED: the flush happens once at bring-up. Flows open at that
 moment are dropped from conntrack and re-learned. That is expected to be
 harmless on a boot-time path, but is unobserved.
 
-## F2. Why the owner marker stays experimental-only
+## F2. Wired-only ECM vs LuCI flow offloading (revisited; commit `2d8492f`)
 
-The marker makes fw4 **refuse** a flowtable configuration. In wired-only mode:
-- A flowtable only takes established flows before ECM sees them, which costs
-  acceleration, not correctness.
-- `nss-dwmac-up` already warns about it (`WARN: an nft flowtable is active`).
+The earlier decision kept the owner marker experimental-only. That left
+Sply's concern open:
+- In wired-only mode, ECM loaded even with `flow_offloading=1`.
+- A flowtable enabled later from LuCI would take established flows from their
+  ingress hook, ahead of the hooks ECM classifies from. ECM then never sees
+  those flows, and the firmware exceptions every packet.
 
-Arming the marker there would turn a working default firewall config into a
-refused reload, which is a fail-closed regression on the default path. In
-experimental Wi-Fi mode, a flowtable racing NSS-owned Wi-Fi flows is a
-correctness question, so the refusal is opt-in there. Decision: unchanged.
-SOURCE VERIFIED.
+The compatibility cost of the experimental guard (it refuses script includes,
+stop and flush) was a reason not to reuse it as-is. It was not a reason to
+leave the conflict open.
+
+**Correction: one owner per boot, and the firewall config is never rejected
+at boot.**
+
+1. **Boot.** If `firewall.@defaults[0].flow_offloading=1`, or an nft flowtable
+   is live, wired mode does not load ECM. It prints a WARN, and the flowtable
+   owns established flows. Conntrack events, the defunct and the flush are
+   skipped with it.
+2. **Otherwise ECM loads.** Once its NSS front end exists, `nss-dwmac-up`
+   writes `mode=wired-ecm` to `/run/nss-ecm-flow-owner`. It does this under the
+   fw4 lock and only while no flowtable is live; if a flowtable appeared, it
+   WARNs and writes nothing.
+3. **fw4 guard with `mode=wired-ecm`.** It refuses only a ruleset, or an nft
+   include, that adds a flowtable, and it keeps the previous firewall state.
+   - Script includes, `fw4 stop`, `fw4 flush` and `reload-sets` stay allowed,
+     because they do not change flow ownership.
+   - The refusal message says the saved setting takes effect after a reboot,
+     and step 1 then honours it.
+   - Any other or unreadable marker content keeps every strict check
+     (experimental mode).
+
+Results:
+- HOST TESTED in `test_nss_dwmac_ecm_gate.py`:
+  - flow_offloading=1, or a live flowtable → no modprobe, no marker;
+  - wired ECM → marker `mode=wired-ecm`;
+  - no NSS front end → no marker;
+  - experimental mode never writes the wired marker.
+- HOST TESTED in `test_fw4_ecm_flowtable_guard.py`:
+  - a LuCI reload is refused and the state restored;
+  - an nftables.d flowtable is refused;
+  - script includes, stop and flush are allowed under wired;
+  - an unknown marker stays strict.
+- Negative control on the old sources: the ECM harness errors, and 2 wired fw4
+  tests fail.
+
+**Residual (documented, not a release blocker):**
+- A `type=script` include that itself runs `nft add flowtable` is not
+  refused in wired mode. Its effect is visible: the `nss-dwmac-up` end-of-run
+  WARN, and `nft list flowtables`.
+- LuCI shows the refused reload as a firewall error until reboot.
+- The guard only exists in builds that carry the fw4 patch. Without it, the
+  boot-time choice in step 1 still applies.
+- HARDWARE UNVERIFIED.

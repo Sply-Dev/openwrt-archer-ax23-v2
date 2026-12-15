@@ -24,8 +24,14 @@ Patch `ath11k-ports/999-999-10`:
 - Adds `NSS_WIFILI_RADIO_BUF_CFG` to the `event_receive` completion cases.
 - Waits for the ACK and fails the range on NACK or timeout.
 
-**Risk (hardware-verify item):** if a firmware never answers this message, each
-range waits 5 s. That is up to 4 ranges × 5 s per radio at attach. Firmware
+**Stale reply (fixed in `d9c4735`):**
+- `ab->nss.complete` is shared by every synchronous wifili message.
+- A reply after its 5 s timeout used to complete the next wait.
+- Now a reply counts only while `buf_cfg_pending` is set, and a timeout stops
+  the remaining ranges.
+
+**Risk (hardware-verify item):** a firmware that never answers costs one 5 s
+wait per radio at attach. Firmware
 12.2-156 is expected to answer, because the message has a response type in the
 wifili interface, but this is not observed yet.
 

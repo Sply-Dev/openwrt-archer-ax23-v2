@@ -31,8 +31,9 @@ Results:
 
 ## F2. Owner marker scope
 
-See `AX23-FIREWALL-ECM-OWNERSHIP-REVIEW.md`, section F2. It is unchanged, with
-the reasons given there.
+This was revisited and corrected in `2d8492f`: one flow owner per boot, and
+wired ECM now records `mode=wired-ecm` for the fw4 guard. See
+`AX23-FIREWALL-ECM-OWNERSHIP-REVIEW.md`, section F2.
 
 ## F3. `99-nss-topology` (`nss-dwmac.defaults`, commit `aa00ec7`)
 

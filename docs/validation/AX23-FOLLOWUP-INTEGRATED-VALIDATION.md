@@ -5,9 +5,9 @@
 | Item | Value |
 |---|---|
 | Consolidated branch | `research/dec15-followup-correctness` |
-| Validated code commit | `39e078eea10077d208c117dc09d9dca762ecda18` (base `beca886`) |
-| Source archive | `outputs/dec15-followup/followup-source.tar`, sha256 `f1d348223769f1999644cd1207e59c02d4f24dcb17363c35b419c9a93b799b44` (`followup-export.meta`) |
-| Changed files vs base | 35 (`followup-changed-files.txt`) |
+| Validated code commit | `2d8492ffb1e5e9b0b766a0879671fd32c95551ee` (base `beca886`) |
+| Source archive | `outputs/dec15-followup/followup-source.tar`, sha256 `6010be8dcbd63cef1d9fa8d6d40b1b28e8e65b293ef8381915e869380c9676f3` (`followup-export.meta`) |
+| Changed files vs base | 45 (`followup-changed-files.txt`) |
 | Runner | `outputs/dec15-followup/validate-followup-wsl.sh`: one Ubuntu WSL invocation, native ext4, dash and BusyBox ash |
 | Tools | Linux 6.6.87.2-microsoft-standard-WSL2, Python 3.14.4, dash, BusyBox v1.37.0 (Ubuntu 1:1.37.0-7ubuntu1), gcc 15.2.0 |
 | Logs | `outputs/dec15-followup/validation/` (stdout, stderr, `step-exit-codes.tsv`, per-step logs) |
@@ -46,7 +46,7 @@ The 802816, 16336 and `wifi=unchanged` pbuf values are still in place.
 
 | Suite | dash | BusyBox ash |
 |---|---|---|
-| Host unittest suite (`tests/host`, `AX23_VALIDATE_SHELLS='dash busybox-ash'`) | **238 run, OK, 0 skipped** (single run, both shells inside) | — |
+| Host unittest suite (`tests/host`, `AX23_VALIDATE_SHELLS='dash busybox-ash'`) | **246 run, OK, 0 skipped** (238 before F2 and the patch 10 change, plus 8) (single run, both shells inside) | — |
 | `nss-wifi-experiment.test.sh` | 100/100 | 100/100 |
 | `nss-wifi-init-fallback.test.sh` | 6/6 | 6/6 |
 | `ax23-pbuf.test.sh` | 16/16 | 16/16 |
@@ -58,8 +58,8 @@ The previous integrated run was 185. The +53 host tests, counted per module
 from the two logs, are:
 - `test_ax23_ab_sysupgrade` +22 (NAND A/B);
 - `test_ax23_nss_n2h_buf_pool` +12;
-- `test_fw4_ecm_flowtable_guard` 12 → 21;
-- `test_nss_dwmac_ecm_gate` 3 → 9;
+- `test_fw4_ecm_flowtable_guard` 12 → 21, then 25 with F2;
+- `test_nss_dwmac_ecm_gate` 3 → 9, then 13 with F2;
 - `test_ax23_report_r1` 6 → 9;
 - `test_ax23_validation` 39 → 40.
 
@@ -78,7 +78,7 @@ from the two logs, are:
 | ramtest-artifacts | ALL PASS |
 | stage4a-ramtest-check | 37 OK |
 | switch-pkg-staging | ALL PASS (exercises the stage script with the new step 3b) |
-| ramtest-config, ramtest-safety | **NOT RUN**: they need a built RAM-test tree and candidate images, and this branch does not change their scripts |
+| ramtest-config, ramtest-safety | **NOT RUN, UNVERIFIED**: they need a built RAM-test tree and candidate images, and this branch does not change their scripts |
 
 | Other | Result |
 |---|---|
@@ -101,23 +101,99 @@ from the two logs, are:
 
 ## Target compile
 
-**TARGET COMPILED (correctness branch). `MODULE_CHECKS=PASS`.**
+**TARGET COMPILED: both the correctness branch and the descriptor candidate,
+built separately. `MODULE_CHECKS=PASS` for each.**
 
-- Script: `outputs/dec15-followup/build/build-target-compile.sh`. Ubuntu WSL,
-  own worktree of core `98b1185`, nss feed `dfbcb502`, ref `13b4ecf`.
-- The first run compiled ath11k without NSS. The cause was defconfig running
-  before staging; this is fixed, and the rebuild was `build-fix-config.sh`.
-- In the rebuild, ath11k and mac80211 depend on `qca-nss-drv`.
-- Module checks (`module-check-correctness.log`), on compat, cfg80211,
-  mac80211, ath11k, ath11k_ahb, qca-nss-drv and qca-dwmac-nss:
-  - aarch64 ELF;
-  - vermagic `6.18.55 SMP mod_unload aarch64`;
-  - every undefined symbol resolved;
-  - no GPL-only or namespace violations;
-  - the n2h 0999 and ath11k 09 and 10 markers are in the compiled sources;
-  - the experiment marker is absent.
-- Not yet done: the experiment-branch compile (patch 11) and its
-  `check-modules.sh … experiment` run.
+How it was built:
+- Ubuntu WSL, in its own worktree of core `98b1185`, with nss feed `dfbcb502`
+  and ref `13b4ecf`.
+- Scripts in `outputs/dec15-followup/build/`:
+  - `build-target-compile.sh` (stage → defconfig → assert the NSS symbols);
+  - `build-fix-config.sh`;
+  - `build-final.sh`, which uses patch 10 as of `d9c4735` and adds patch 11
+    for the candidate only.
+
+Build history:
+- The first build compiled ath11k without NSS, because defconfig ran before
+  staging. It was caught by the check that ath11k must depend on
+  `qca-nss-drv`, and it was rebuilt.
+- The WSL VM also restarted mid-build once. That was resumed; it was not a
+  compile failure.
+
+`check-modules.sh` checks each of the 7 modules:
+- aarch64 ELF relocatable;
+- vermagic `6.18.55 SMP mod_unload aarch64`;
+- every undefined symbol resolved against the kernel and built symvers;
+- no GPL-only export used by a non-GPL module;
+- every symbol namespace imported;
+- ath11k depends on `qca-nss-drv`;
+- patch markers in the compiled sources:
+  - n2h 0999 (`nss_n2h_buf_pool_wedged`);
+  - 09 (`ab->nss.ctx = NULL`);
+  - 10 (`sizeof(struct nss_wifili_radio_cfg_msg)`, `buf_cfg_pending`);
+  - 11 is absent from the correctness build and present in the candidate
+    (`parm nss_tx_desc_qcn6122:(uint)`).
+
+| Module | correctness sha256 | candidate sha256 |
+|---|---|---|
+| ath11k.ko | `8927d67251641b3ddba9d5bca38f26e29fadcf4c6bf094a8a29fedd07e126310` | `079c19edb2ba9532647881d0c4e5fbf7ca9d8b515908263b45b5a2212ba28e5c` |
+| ath11k_ahb.ko | `2b20d843b974b3f988f5b430b9545fa4ba55a1aff871480f0e538a5919fada77` | `2ec42bf0d24c08086133278bf039b306ca27d3ac332310ceea01c4739e47cd99` |
+| mac80211.ko | `ce2599526ea8c359ec5ce8b5e088af65e082f0e05f15ee95719575aada43d29e` | same |
+| cfg80211.ko | `d713dba5c5c380f322e5ae3918c5f9508e22519ec963b9d9a0e1959f0370b670` | same |
+| compat.ko | `971d76bff4818d011253dd9688d4058cafd9142e562ea789ed3799842a70794f` | same |
+| qca-nss-drv.ko (0999) | `d7084f76fbae9f608c6b7abe87d38854b5d60529073d5bb26fc7c71ee3e4f3de` | same |
+| qca-dwmac-nss.ko | `0092bea509f0015f2914d06902c0632cf4efc84dea3f019b338356b56fa5ae7e` | same |
+
+The modules are kept, each set with its SHA256SUMS, in
+`build/modules-correctness/` and `build/modules-experiment/`. They are compile
+evidence only: no image was built.
+
+### Firmware-facing sizes (from the compiled sources and headers)
+
+- `nss_wifili_radio_cfg_msg`: 12 B. That is `radio_if_num` 4 plus a union of
+  `radio_cmd_msg` 8 and `radio_buf_cfg_msg` 8, measured with gcc on
+  `nss_wifili_if.h`. Patch 10 sends `sizeof()` of it.
+- TX desc `WIFILI_NSS_TX_DESC_SIZE` is 80 B and ext desc
+  `WIFILI_NSS_TX_EXT_DESC_SIZE` is 160 B. The chunk size is
+  `WIFILI_NSS_TX_DESC_PAGE_LIMIT` × 1024, with at most 96 pages.
+- WBM release (completion) entry `hal_wbm_release_ring`: 8 + 3×4 + 8 + 4 = 32 B.
+- Descriptor pools: (N + num_pool) × size, with num_pool = 1 per SoC.
+  - At N = 8192 (candidate, QCN6122 only):
+    - 655,440 B in 3 chunks;
+    - ext 1,310,880 B in 6 chunks.
+  - At N = 4096:
+    - 327,760 B in 2 chunks;
+    - ext 655,520 B in 3 chunks.
+  - Delta: 983,040 B.
+- Completion ring: `min(DP_TX_COMP_RING_SIZE, ath11k_nss_256m_tx_desc)` entries,
+  so 4096 → 8192 entries is +131,072 B.
+- **Exact extra memory with the candidate enabled: 1,114,112 B (1088 KiB)**, on
+  the QCN6122 only. The IPQ5018 is unchanged, and with the parameter at its
+  default of 4096 the change is 0.
+
+### DMA allocation and cleanup (SOURCE VERIFIED, HOST TESTED where a harness exists)
+
+- **n2h extra pbuf (0999):**
+  - Each batch is mapped and checked with `dma_mapping_error`.
+  - On a send failure or NACK, only the current batch is unmapped and freed.
+    Earlier ACKed batches belong to the firmware and are kept.
+  - On timeout, the batch is left mapped and the core is wedged. Later
+    requests get `-EIO`.
+  - A late ACK or NACK only sets the response and the completion. It cannot
+    free anything, because the free happens only on the requester's own path,
+    and that path has already returned.
+  - Host harness: 12/12, including the late-NACK `TT` scenario.
+- **RADIO_BUF_CFG (10, `d9c4735`):**
+  - The completion is shared with every synchronous wifili message of the SoC.
+  - A reply counts only while `buf_cfg_pending` is set: it is set before the
+    send and cleared by the first reply or when the wait ends. A late reply can
+    therefore complete neither the next range nor START.
+  - `reinit_completion` before each send discards earlier completions.
+  - A timeout stops the remaining ranges, so there is at most one 5 s wait per
+    radio.
+  - Commands run serially at pdev init; there is no concurrent sender on the
+    same `ab`.
+  - TARGET COMPILED, with no unit harness for ath11k.
 
 ## Evidence register (this campaign)
 
@@ -139,6 +215,8 @@ from the two logs, are:
 | E14 | logcheck false PASS on 9Wi1RiFi | HOST TESTED |
 | E15 | reporter loses real wifili counters; SoC/port collisions | HOST TESTED |
 | E16 | QCN6122 8192 descriptor candidate | HARDWARE UNVERIFIED (experiment branch) |
+| E18 | Wired-only ECM vs LuCI flow offloading (F2) | SOURCE VERIFIED; fix HOST TESTED (8 tests + negative control); HARDWARE UNVERIFIED |
+| E19 | Late RADIO_BUF_CFG reply could complete the next wait | SOURCE VERIFIED; fix TARGET COMPILED |
 | E17 | Sply's review figures (7739189626) | MAINTAINER REPORTED; reconciled with REfgZqHG in the evidence analysis |
 
 ## Not claimed

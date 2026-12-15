@@ -43,7 +43,7 @@ a larger pool raises throughput is a HYPOTHESIS.
 | TX desc / ext desc size | 80 B / 160 B |
 | Extra descriptors | 4096 × (80 + 160) = 983,040 B = **960 KiB** |
 | Completion ring (WBM release, 32 B) | 4096 → 8192 entries: +128 KiB |
-| Total extra when enabled | **1088 KiB** |
+| Total extra when enabled | **1,114,112 B = 1088 KiB** (983,040 descriptors + 131,072 completion ring) |
 | Descriptor chunks at 8192 | (8192+1)×80 = 655,440 B → 3 pages; (8192+1)×160 = 1,310,880 B → 6 pages (240 KiB each) |
 | Limits | 9 pages ≤ 32 per message and ≤ 96 maximum |
 
@@ -74,5 +74,7 @@ below (HYPOTHESIS until then).
 ## Results
 
 - HOST TESTED: applies stacked on 09 and 10.
-- TARGET COMPILED: see the integrated validation doc.
+- TARGET COMPILED, built separately from the correctness set:
+  `MODULE_CHECKS=PASS (experiment)`, parm `nss_tx_desc_qcn6122:(uint)`,
+  ath11k.ko `079c19ed…`.
 - HARDWARE VERIFIED: no.

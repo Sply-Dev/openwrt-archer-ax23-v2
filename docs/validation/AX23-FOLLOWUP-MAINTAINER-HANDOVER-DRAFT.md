@@ -27,7 +27,18 @@ stability claim.
 | `75bb38b` | reporter real headers/per-SoC/per-port; collector additions; ash tc stub | HOST TESTED (+ negative control) |
 | `c396a3f` | R1 analysis JSON regenerated (CSV identical) | HOST TESTED |
 | `39e078e` | test fixes (failed_ecm count; run_dw tc stub) | HOST TESTED |
-| docs commit | the ten Dec 15 follow-up documents | n/a |
+| `522be01`, `4802c25` | the ten Dec 15 follow-up documents; compile record | n/a |
+| `d9c4735` | patch 10: a late RADIO_BUF_CFG reply cannot complete the next wait; timeout stops the remaining ranges | TARGET COMPILED |
+| `2d8492f` | F2: wired-only ECM vs flow offloading, one owner per boot, `mode=wired-ecm` fw4 guard | HOST TESTED (8 new tests + negative control) |
+| final docs commit | reports, compile hashes | n/a |
+
+**Validation:**
+- 246 host tests OK, 29/29 runner steps.
+- nss-status 79/79 in dash and in BusyBox ash.
+- Two RAM-test image checks NOT RUN (unverified).
+
+**ARM64 target compile:** both module sets pass `check-modules.sh`. The
+hashes are in the integrated validation doc.
 
 ## For the maintainers (Sply, kuncy7)
 
@@ -46,7 +57,10 @@ stability claim.
       4 × 5 s per radio if the firmware is silent).
    2. Wired-only boot. Check the pbuf values 802816 / 16336 and that the Wi-Fi
       pool is unchanged.
-   3. QCN6122 descriptor A/B (4096 vs 8192), same unit and same client
+   3. Wired-only flow ownership: enable flow offloading in LuCI with ECM up.
+      The reload must be refused and the old rules kept. After a reboot, ECM
+      must not load and the flowtable must be active.
+   4. QCN6122 descriptor A/B (4096 vs 8192), same unit and same client
       position, three runs each, with the collector at before, mid and after.
 
 ## Blockers and limits
