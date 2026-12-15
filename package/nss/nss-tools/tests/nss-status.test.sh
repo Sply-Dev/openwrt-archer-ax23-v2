@@ -127,17 +127,20 @@ export TC_OUT="$root/tc.out" UCI_OUT="$root/uci.out"
 # different awk from the one a workstation reaches for. NSS_TEST_SH lets the
 # whole suite re-run against busybox applets rather than trusting that the two
 # agree - they do not, on exactly the string handling these parsers lean on.
-run() {
+run_in() { # run_in ROOT ARGS...: nss-status against ROOT and its ROOT/bin stubs
+	local r=$1
+	shift
 	if [ "${tc_function:-0}" = 1 ]; then
 		# A standalone busybox prefers its applet to a PATH stub but not to
 		# a shell function, so nss-status is sourced with tc defined as one.
-		NSS_STATUS_ROOT="$root" PATH="$root/bin:$PATH" TC_STUB="$root/bin/tc" \
+		NSS_STATUS_ROOT="$r" PATH="$r/bin:$PATH" TC_STUB="$r/bin/tc" \
 			"${NSS_TEST_SH:-sh}" -c 'tc() { "$TC_STUB" "$@"; }; . "$0"' "$files/nss-status" "$@"
 	else
-		NSS_STATUS_ROOT="$root" PATH="$root/bin:$PATH" \
+		NSS_STATUS_ROOT="$r" PATH="$r/bin:$PATH" \
 			"${NSS_TEST_SH:-sh}" "$files/nss-status" "$@"
 	fi
 }
+run() { run_in "$root" "$@"; }
 
 # A busybox built as a standalone shell runs its own applets and never consults
 # PATH, so a stub cannot stand in for one it happens to ship - tc, here.
@@ -442,10 +445,7 @@ done
 stub_dw() { printf '#!/bin/sh\n%s\n' "$2" > "$dw/bin/$1"; chmod +x "$dw/bin/$1"; }
 stub_dw ethtool 'printf "     mmc_tx_framecount_gb: 3000\n     mmc_rx_framecount_gb: 1600\n"'
 
-run_dw() {
-	NSS_STATUS_ROOT="$dw" PATH="$dw/bin:$PATH" \
-		"${NSS_TEST_SH:-sh}" "$files/nss-status" "$@"
-}
+run_dw() { run_in "$dw" "$@"; }
 dout="$(run_dw -j)"
 check 'dwmac: the glue is recognised' '"dwmac"' "$(json_num "$dout" glue)"
 check 'dwmac: an idle GMAC (not in fw_mask) is left out' '' "$(port_field "$dout" 0 tx_total)"

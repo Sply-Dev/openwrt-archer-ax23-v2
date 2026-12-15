@@ -473,7 +473,7 @@ check 'activation tool contains no live ath11k or Q6 unload' 0 "$(grep -Eic 'rmm
 flow_check_line="$(grep -n 'nss-wifi-experiment flow-arm' "$up" | head -1 | cut -d: -f1)"
 ecm_line="$(grep -n 'modprobe ecm front_end_selection=1' "$up" | head -1 | cut -d: -f1)"
 check 'locked ECM flow-owner reservation runs before ECM registration' 1 "$([ -n "$flow_check_line" ] && [ "$flow_check_line" -lt "$ecm_line" ] && echo 1 || echo 0)"
-check 'module-load, readiness, and configuration failures record failed_ecm' 3 "$(grep -F -c 'state failed_ecm' "$up")"
+check 'conntrack events, module load, readiness, NSS front end and configuration failures record failed_ecm' 5 "$(grep -F -c 'state failed_ecm' "$up")"
 check 'ECM module failure is not reported as active' 1 "$(grep -F -c 'do not treat Wi-Fi NSS as active' "$up")"
 check 'ECM readiness is checked before experimental success checks' 1 "$(grep -F -c 'poll_until 15 ecm_ready' "$up")"
 
