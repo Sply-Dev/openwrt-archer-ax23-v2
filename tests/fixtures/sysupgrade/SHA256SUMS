@@ -1,0 +1,5 @@
+9517db82e694624559c41f3773f3f18bf5d3cd1b0ffc41bfb514fa2c08d08062 *./lib/functions.sh
+6a5a2c461ff4ea6a01fc604653ace33222060e6e2d0b76b9fd70e8dea8e6b42f *./lib/functions/bootconfig.sh
+fee08a6dcea757850f9071425eaa3959568be58baade4101a8e0dc1dfa967177 *./package/base-files/files/lib/upgrade/common.sh
+12670c32def9c8f1b7215d391e704803450af678e4f0c83a316dc8bbd5695b82 *./package/base-files/files/lib/upgrade/nand.sh
+14c10bf31ff63d7966f771c51dcabf9ac1ee5b14f966c7a023b1ee107aa737e6 *./target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh

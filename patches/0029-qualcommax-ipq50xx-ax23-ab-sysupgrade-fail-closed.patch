@@ -1,0 +1,144 @@
+From: AX23 v2 port
+Subject: [PATCH] qualcommax: ipq50xx: fail closed in the TP-Link A/B sysupgrade
+
+The tplink,archer-ax23-v2 / mercusys,mr80x-v2 branch (patch 0021 on the
+pinned OpenWrt case) could write the running slot and flip the boot slot
+before the kept settings were saved:
+
+- it looked up "0:bootconfig", but the partition is "0:BOOTCONFIG", so
+  the primaryboot check never ran;
+- when fw_printenv failed it assumed slot 0 was running and wrote
+  rootfs_1, which is the running slot when the device boots slot 1;
+- UPGRADE_OPT_USE_CURR_PART wrote the running slot;
+- tp_boot_idx was set before nand_do_restore_config, so a failed
+  settings restore still left the new slot selected.
+
+The running slot now needs three agreeing facts: tp_boot_idx is readable
+and 0 or 1, exactly that slot's MTD is attached to UBI, and root= (when
+it names a ubiblock) is on that UBI device. Anything else aborts before
+any write. A valid bootconfig with primaryboot=1 aborts. Kept settings
+are saved into the new slot first; tp_boot_idx is set last and read
+back. A failure anywhere reboots into the unchanged running slot.
+
+diff --git a/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh b/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh
+index 72e263d..d8b12f4 100644
+--- a/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh
++++ b/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh
+@@ -165,6 +165,39 @@ linksys_mx_pre_upgrade() {
+ 	fi
+ }
+ 
++# TP-Link A/B (tp_boot_idx): set AB_ACTIVE, AB_TARGET and AB_NEWTP only
++# when the U-Boot environment, the attached UBI slot and root= agree.
++tplink_ab_slots() {
++	local tp m0 m1 u0 u1 rootubi root
++
++	tp=$(fw_printenv -n tp_boot_idx 2>/dev/null) || {
++		echo "cannot read tp_boot_idx"
++		return 1
++	}
++	m0=$(find_mtd_index rootfs)
++	m1=$(find_mtd_index rootfs_1)
++	[ -n "$m0" ] && [ -n "$m1" ] && [ "$m0" != "$m1" ] || {
++		echo "rootfs/rootfs_1 MTD partitions not found"
++		return 1
++	}
++	u0=$(nand_find_ubi rootfs)
++	u1=$(nand_find_ubi rootfs_1)
++	case "$tp:${u0:+0}${u1:+1}" in
++	0:0) AB_ACTIVE=rootfs; AB_TARGET=rootfs_1; AB_NEWTP=1; rootubi=$u0 ;;
++	1:1) AB_ACTIVE=rootfs_1; AB_TARGET=rootfs; AB_NEWTP=0; rootubi=$u1 ;;
++	*)
++		echo "active slot is ambiguous: tp_boot_idx='$tp'," \
++			"UBI attached: rootfs=${u0:-no} rootfs_1=${u1:-no}"
++		return 1
++		;;
++	esac
++	root=$(sed -n 's|.*root=/dev/ubiblock\([0-9][0-9]*\)_.*|\1|p' /proc/cmdline)
++	[ -z "$root" ] || [ "ubi$root" = "$rootubi" ] || {
++		echo "root= is on ubi$root, not on $AB_ACTIVE ($rootubi)"
++		return 1
++	}
++}
++
+ platform_check_image() {
+ 	return 0;
+ }
+@@ -229,43 +262,52 @@ platform_do_upgrade() {
+ 		# tp_boot_idx=0 boots "rootfs", 1 boots "rootfs_1". primaryboot
+ 		# must stay 0, the stock loader and the button recovery pick the
+ 		# slot by name from tp_boot_idx alone. tp_boot_idx only changes
+-		# once the new slot is fully written.
+-		local tp active target newtp primaryboot bcidx bcfile
++		# once the new slot is written and the kept settings are saved.
++		local primaryboot bcidx bcfile
+ 
+-		# Warn only, flipping primaryboot here would desync the running
+-		# and the next-boot slot names.
+-		bcidx=$(find_mtd_index "0:bootconfig")
++		bcidx=$(find_mtd_index "0:BOOTCONFIG")
+ 		if [ -n "$bcidx" ]; then
+ 			bcfile=/tmp/mtd"$bcidx".bin
+ 			dd if=/dev/mtd"$bcidx" of="$bcfile" bs=1 count=336 2>/dev/null
+-			primaryboot=$(get_bootconfig_primaryboot "$bcfile" "rootfs")
+-			[ "$primaryboot" = "0" ] || \
+-				echo "WARNING: primaryboot=$primaryboot (expected 0); slot selection may be inverted"
++			if validate_bootconfig_magic "$bcfile" 2>/dev/null; then
++				primaryboot=$(get_bootconfig_primaryboot "$bcfile" "rootfs")
++				# 1 swaps the slot names: tp_boot_idx would select the wrong slot
++				[ "$primaryboot" = "1" ] && {
++					echo "primaryboot=1 in 0:BOOTCONFIG; refusing A/B upgrade"
++					nand_do_upgrade_failed
++				}
++				[ "$primaryboot" = "0" ] || \
++					echo "WARNING: primaryboot=$primaryboot (expected 0)"
++			else
++				echo "WARNING: 0:BOOTCONFIG is not a valid bootconfig; primaryboot not checked"
++			fi
+ 		fi
+ 
+-		tp=$(fw_printenv -n tp_boot_idx 2>/dev/null)
+-		case "$tp" in
+-			1) active="rootfs_1"; target="rootfs";   newtp=0 ;;
+-			*) active="rootfs";   target="rootfs_1"; newtp=1 ;;
+-		esac
+-
+-		if [ -n "$UPGRADE_OPT_USE_CURR_PART" ]; then
+-			CI_UBIPART="$active"
+-		else
+-			CI_UBIPART="$target"
+-		fi
++		# Never guess: a wrong guess overwrites the running slot.
++		tplink_ab_slots || nand_do_upgrade_failed
++		[ -z "$UPGRADE_OPT_USE_CURR_PART" ] || {
++			echo "refusing to write the running slot $AB_ACTIVE"
++			nand_do_upgrade_failed
++		}
++		CI_UBIPART="$AB_TARGET"
+ 
+ 		remove_oem_ubi_volume ubi_rootfs
+ 		remove_oem_ubi_volume wifi_fw
+ 		remove_oem_ubi_volume bt_fw
+ 		sync
+ 		nand_do_flash_file "$1" || nand_do_upgrade_failed
+-		if [ -z "$UPGRADE_OPT_USE_CURR_PART" ]; then
+-			fw_setenv tp_boot_idx "$newtp" || {
+-				echo "failed to set tp_boot_idx"
+-				nand_do_upgrade_failed
+-			}
+-		fi
++		# Save kept settings into the new slot before it becomes bootable;
++		# nand_do_upgrade_success then finds no archive left to restore.
++		nand_do_restore_config || nand_do_upgrade_failed
++		sync
++		fw_setenv tp_boot_idx "$AB_NEWTP" || {
++			echo "failed to set tp_boot_idx"
++			nand_do_upgrade_failed
++		}
++		[ "$(fw_printenv -n tp_boot_idx 2>/dev/null)" = "$AB_NEWTP" ] || {
++			echo "tp_boot_idx did not read back as $AB_NEWTP"
++			nand_do_upgrade_failed
++		}
+ 		nand_do_upgrade_success
+ 		;;
+ 	tplink,archer-ax55-v1|\
