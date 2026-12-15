@@ -5,8 +5,8 @@
 | Item | Value |
 |---|---|
 | Consolidated branch | `research/dec15-followup-correctness` |
-| Validated code commit | `2d8492ffb1e5e9b0b766a0879671fd32c95551ee` (base `beca886`) |
-| Source archive | `outputs/dec15-followup/followup-source.tar`, sha256 `6010be8dcbd63cef1d9fa8d6d40b1b28e8e65b293ef8381915e869380c9676f3` (`followup-export.meta`) |
+| Validated code commit | `f9db230aebe6847f68b45e908575ca530ab6b312` (base `beca886`) |
+| Source archive | `outputs/dec15-followup/followup-source.tar`, sha256 `c5c34a9a7d2e9cd4f84ccc49cbcdbc8c2bf57cf9ad39cd7ea5471179268d5439` (`followup-export.meta`) |
 | Changed files vs base | 45 (`followup-changed-files.txt`) |
 | Runner | `outputs/dec15-followup/validate-followup-wsl.sh`: one Ubuntu WSL invocation, native ext4, dash and BusyBox ash |
 | Tools | Linux 6.6.87.2-microsoft-standard-WSL2, Python 3.14.4, dash, BusyBox v1.37.0 (Ubuntu 1:1.37.0-7ubuntu1), gcc 15.2.0 |
@@ -46,7 +46,7 @@ The 802816, 16336 and `wifi=unchanged` pbuf values are still in place.
 
 | Suite | dash | BusyBox ash |
 |---|---|---|
-| Host unittest suite (`tests/host`, `AX23_VALIDATE_SHELLS='dash busybox-ash'`) | **246 run, OK, 0 skipped** (238 before F2 and the patch 10 change, plus 8) (single run, both shells inside) | — |
+| Host unittest suite (`tests/host`, `AX23_VALIDATE_SHELLS='dash busybox-ash'`) | **257 run, OK, 0 skipped** (238 → 246 with F2 → 257 with the patch 10 invariants (6) and the fw4 hand-over (5)) (single run, both shells inside) | — |
 | `nss-wifi-experiment.test.sh` | 100/100 | 100/100 |
 | `nss-wifi-init-fallback.test.sh` | 6/6 | 6/6 |
 | `ax23-pbuf.test.sh` | 16/16 | 16/16 |
@@ -110,8 +110,10 @@ How it was built:
 - Scripts in `outputs/dec15-followup/build/`:
   - `build-target-compile.sh` (stage → defconfig → assert the NSS symbols);
   - `build-fix-config.sh`;
-  - `build-final.sh`, which uses patch 10 as of `d9c4735` and adds patch 11
-    for the candidate only.
+  - `build-final.sh`, which uses patch 10 as of the final form (dedicated
+    completion) and adds patch 11 for the candidate only.
+- All module, source and config hashes are in `build/ARTIFACTS.SHA256`.
+- The build tree then had `make clean` run on it (toolchain kept).
 
 Build history:
 - The first build compiled ath11k without NSS, because defconfig ran before
@@ -136,8 +138,8 @@ Build history:
 
 | Module | correctness sha256 | candidate sha256 |
 |---|---|---|
-| ath11k.ko | `8927d67251641b3ddba9d5bca38f26e29fadcf4c6bf094a8a29fedd07e126310` | `079c19edb2ba9532647881d0c4e5fbf7ca9d8b515908263b45b5a2212ba28e5c` |
-| ath11k_ahb.ko | `2b20d843b974b3f988f5b430b9545fa4ba55a1aff871480f0e538a5919fada77` | `2ec42bf0d24c08086133278bf039b306ca27d3ac332310ceea01c4739e47cd99` |
+| ath11k.ko | `f35d78c729dca0827cac4d8b0a31681c205d8d026da34799a89c7ed5a24b880b` | `c40bf1b41675e22a9569873fd8f01ac1a21bf276fee036c7fd8734aec23a14de` |
+| ath11k_ahb.ko | `58d44631a0bb70e78b89d931bfeb649a95f94bd5c1138b9189665de2d3a3e7f5` | `c763860fa95f389a307d0e12e8eae936b41e3ef706ba54ada8f3d3034242b1a7` |
 | mac80211.ko | `ce2599526ea8c359ec5ce8b5e088af65e082f0e05f15ee95719575aada43d29e` | same |
 | cfg80211.ko | `d713dba5c5c380f322e5ae3918c5f9508e22519ec963b9d9a0e1959f0370b670` | same |
 | compat.ko | `971d76bff4818d011253dd9688d4058cafd9142e562ea789ed3799842a70794f` | same |
@@ -183,17 +185,14 @@ evidence only: no image was built.
     free anything, because the free happens only on the requester's own path,
     and that path has already returned.
   - Host harness: 12/12, including the late-NACK `TT` scenario.
-- **RADIO_BUF_CFG (10, `d9c4735`):**
-  - The completion is shared with every synchronous wifili message of the SoC.
-  - A reply counts only while `buf_cfg_pending` is set: it is set before the
-    send and cleared by the first reply or when the wait ends. A late reply can
-    therefore complete neither the next range nor START.
-  - `reinit_completion` before each send discards earlier completions.
-  - A timeout stops the remaining ranges, so there is at most one 5 s wait per
-    radio.
-  - Commands run serially at pdev init; there is no concurrent sender on the
-    same `ab`.
-  - TARGET COMPILED, with no unit harness for ath11k.
+- **RADIO_BUF_CFG (10, final form):** see the ABI review, section H1. In
+  short:
+  - It has its own completion and response.
+  - One timeout wedges the SoC, so no later request exists for a late reply to
+    answer.
+  - TARGET COMPILED, and the invariants are pinned by a host test (6/6).
+  - `d9c4735`'s pending flag still had a window: a callback already past its
+    check could complete a re-armed shared wait.
 
 ## Evidence register (this campaign)
 
@@ -216,7 +215,8 @@ evidence only: no image was built.
 | E15 | reporter loses real wifili counters; SoC/port collisions | HOST TESTED |
 | E16 | QCN6122 8192 descriptor candidate | HARDWARE UNVERIFIED (experiment branch) |
 | E18 | Wired-only ECM vs LuCI flow offloading (F2) | SOURCE VERIFIED; fix HOST TESTED (8 tests + negative control); HARDWARE UNVERIFIED |
-| E19 | Late RADIO_BUF_CFG reply could complete the next wait | SOURCE VERIFIED; fix TARGET COMPILED |
+| E19 | Late RADIO_BUF_CFG reply could complete the next wait (also through `d9c4735`) | SOURCE VERIFIED; fix TARGET COMPILED, invariants HOST TESTED |
+| E20 | Wired-mode script include creates a flowtable while ECM owns flows | SOURCE VERIFIED; hand-over HOST TESTED (5 tests + negative control); transient split HYPOTHESIS |
 | E17 | Sply's review figures (7739189626) | MAINTAINER REPORTED; reconciled with REfgZqHG in the evidence analysis |
 
 ## Not claimed

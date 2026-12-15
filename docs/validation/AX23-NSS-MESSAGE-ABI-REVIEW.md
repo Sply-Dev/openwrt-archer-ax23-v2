@@ -24,11 +24,28 @@ Patch `ath11k-ports/999-999-10`:
 - Adds `NSS_WIFILI_RADIO_BUF_CFG` to the `event_receive` completion cases.
 - Waits for the ACK and fails the range on NACK or timeout.
 
-**Stale reply (fixed in `d9c4735`):**
-- `ab->nss.complete` is shared by every synchronous wifili message.
-- A reply after its 5 s timeout used to complete the next wait.
-- Now a reply counts only while `buf_cfg_pending` is set, and a timeout stops
-  the remaining ranges.
+**Reply correlation (final form; `d9c4735` was not enough):**
+
+The firmware reply carries no request id, so correlation rests on these points.
+- **Per SoC.** The callback context is the `ab` registered for the SoC's
+  wifili interface (`subsys_dp_register[if].ndev`). IPQ5018 and QCN6122 are
+  separate `ab`s, each with one pdev, and pdev init on an `ab` is serial.
+- **Own completion.** RADIO_BUF_CFG uses `buf_cfg_complete` and
+  `buf_cfg_response`. Its reply can never satisfy PDEV_INIT, START or any other
+  wait, even if the callback runs while the requester is timing out (the
+  window `d9c4735`'s flag left open).
+- **Timeout, then no further request.** A timeout sets `buf_cfg_wedged`, which
+  is kept across recovery, and the sender refuses before sending. Every request
+  was therefore either answered before the next one, or was the last request
+  on that SoC. A late ACK or NACK has no newer request to answer.
+- **Fail closed.** After a wedge the radio keeps the firmware's default buffer
+  counts, and the warning says so.
+- **Teardown.** After `nss_unregister_wifili_if` the context is NULL and NSS
+  drops the reply. That is the same lifetime rule as every other wifili
+  message.
+- **Test.** `tests/host/test_ath11k_radio_buf_cfg_patch.py` pins these
+  invariants on the patch: 6/6, and the `d9c4735` patch is rejected. There is
+  no ath11k runtime harness.
 
 **Risk (hardware-verify item):** a firmware that never answers costs one 5 s
 wait per radio at attach. Firmware

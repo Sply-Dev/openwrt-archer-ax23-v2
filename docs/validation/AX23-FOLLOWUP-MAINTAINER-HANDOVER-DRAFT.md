@@ -30,15 +30,25 @@ stability claim.
 | `522be01`, `4802c25` | the ten Dec 15 follow-up documents; compile record | n/a |
 | `d9c4735` | patch 10: a late RADIO_BUF_CFG reply cannot complete the next wait; timeout stops the remaining ranges | TARGET COMPILED |
 | `2d8492f` | F2: wired-only ECM vs flow offloading, one owner per boot, `mode=wired-ecm` fw4 guard | HOST TESTED (8 new tests + negative control) |
-| final docs commit | reports, compile hashes | n/a |
+| `80c32fc` | patch 10: RADIO_BUF_CFG on its own completion; one timeout wedges the SoC (supersedes the `d9c4735` flag) | TARGET COMPILED; invariants HOST TESTED 6/6 |
+| `11877dd` | fw4 guard: a wired-mode script that creates a flowtable takes over flow ownership (ECM stopped and defuncted) | HOST TESTED (5 tests + negative control) |
+| `f9db230` | docs: family C/D wording | n/a |
 
 **Validation:**
-- 246 host tests OK, 29/29 runner steps.
+- 257 host tests OK, 29/29 runner steps.
 - nss-status 79/79 in dash and in BusyBox ash.
 - Two RAM-test image checks NOT RUN (unverified).
 
-**ARM64 target compile:** both module sets pass `check-modules.sh`. The
-hashes are in the integrated validation doc.
+**ARM64 target compile:** both module sets pass `check-modules.sh`.
+- ath11k.ko: correctness `f35d78c7…`, candidate `c40bf1b4…`.
+- qca-nss-drv.ko `d7084f76…`.
+- The full list is in the integrated validation doc and `build/ARTIFACTS.SHA256`.
+
+**Branches:** correctness at the docs head; experiment = correctness + patch 11
+only (124 lines).
+
+**Upstream at review:** `63a0a93`. The newest Issue #10 comment is still
+`7739189626`. Release `v0.8.1-refb-ramtest-3b`.
 
 ## For the maintainers (Sply, kuncy7)
 

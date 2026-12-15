@@ -137,10 +137,40 @@ Results:
 - Negative control on the old sources: the ECM harness errors, and 2 wired fw4
   tests fail.
 
-**Residual (documented, not a release blocker):**
-- A `type=script` include that itself runs `nft add flowtable` is not
-  refused in wired mode. Its effect is visible: the `nss-dwmac-up` end-of-run
-  WARN, and `nft list flowtables`.
+**Script includes that create a flowtable (commit `11877dd`).**
+
+Wired mode keeps script includes, and one can run `nft add flowtable` after
+the ruleset check. That is a supported configuration: fw4 runs script includes
+after loading the ruleset. Before this commit it left ECM and the flowtable
+both accelerating until reboot.
+
+Now, right after the includes run, the guard checks for a live flowtable under
+`mode=wired-ecm` and hands ownership over:
+- it sets `front_end_ipv4_stop` and, if present, `front_end_ipv6_stop`, so ECM
+  takes no new flows;
+- it writes `ecm_db/defunct_all`, so ECM's accelerated flows return to the
+  host path and the flowtable;
+- it removes the marker. Next boot, `nss-dwmac-up` sees the flowtable and
+  leaves ECM out.
+
+If ECM cannot be stopped, fw4 exits non-zero, names the conflict and keeps the
+marker.
+
+HOST TESTED: 5 tests (the hand-over with and without the IPv6 front end, the
+failure report, no flowtable, and experimental mode untouched). The previous
+patch fails the 3 hand-over tests.
+
+**Transient limit (HYPOTHESIS, hardware-verify):** between the script's
+flowtable and the hand-over (the rest of the includes run), new flows can be
+split between the two paths. The datapath argument is that no single flow is
+owned by both:
+- an ECM-accelerated flow bypasses the host, so the flowtable never sees it;
+- a flowtable flow bypasses the hooks ECM classifies from.
+
+The defunct then makes the flowtable the only owner. This is not proven on
+hardware, and it stays on the release-blocker list until it is.
+
+**Residual (documented):**
 - LuCI shows the refused reload as a firewall error until reboot.
 - The guard only exists in builds that carry the fw4 patch. Without it, the
   boot-time choice in step 1 still applies.
