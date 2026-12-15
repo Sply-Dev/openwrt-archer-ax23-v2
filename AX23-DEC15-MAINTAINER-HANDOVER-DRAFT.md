@@ -1,6 +1,6 @@
 # AX23 Dec 15 NSS performance campaign — maintainer handover draft
 
-**Status:** local engineering handover; no publication or firmware release was made.
+**Status:** campaign source, tools and reports published on the john35413 fork; maintainer update posted on Issue #10. No firmware release was made.
 **Integration branch:** `research/dec15-nss-performance-integration`
 **Validated source commit:** `571572c5e55d7371b0ca48be245558f5466ff87f`
 
@@ -86,7 +86,8 @@ The evidence was collected on AX21 v5 / RTL8367S-VB (family D). AX23 v2 uses RTL
 | Ethernet forwarding/PAUSE modification | **NO-GO — cause not established** |
 | 1024 or 2048 TCL rings / descriptor changes / pbuf increase | **NO-GO — no qualifying resource evidence** |
 | Claim sustained 800–940 Mbps or causal fix for dips | **NO-GO — target only; insufficient measurement** |
-| Publish or flash | **NO-GO in this handover; no action taken** |
+| Publish campaign branches and handover | **GO — published to the john35413 fork; Issue #10 update posted** |
+| Flash or release firmware | **NO-GO — no firmware release or image change** |
 
 ## Operator instructions
 
@@ -99,4 +100,21 @@ Use the accepted OFF/ON-3b artifacts and the [hardware runbook](AX23-DEC15-HARDW
 3. **Research results:** measured R1 hardware facts, accounting calculations, limitations and unresolved causes; clearly label device variant and evidence source.
 4. **Follow-up experiments:** benchmark criteria and gated ring candidate; no performance claim until paired sustained hardware results exist.
 
-Keep the Issue #10 update as a draft until the maintainers decide to post it. No branch push, pull request, publication or firmware change was made.
+## Publication record
+
+Published task branches and exact heads:
+
+| Contribution | Branch | Commit |
+|---|---|---|
+| Telemetry collector | `research/dec15-r1-telemetry` | `83baf0dad099810160ba26e0ac0d73de811e23c9` |
+| Reporter | `research/dec15-r1-reporter` | `333932d3c5ae9434292e9cd12734bd1a15d0bd22` |
+| Hardware evidence analysis | `research/dec15-r1-analysis` | `80bc1d106c7dcacc89ff64bef61890b7a76d7407` |
+| Pbuf correctness | `research/dec15-nss-pbuf-correctness` | `f78226be822717cd724ba0c0d7c51e6a3f67a204` |
+| Datapath diagnostics | `research/dec15-nss-datapath` | `21e57db79c15356b6d3f4f3b1c4a6844fe631b78` |
+| Ring and memory research | `research/dec15-nss-ring-memory` | `32e0298e905adad874fae594b1b170f0c25f74a2` |
+| Performance plan and runbooks | `research/dec15-nss-throughput-stability` | `ec0d42bb89e16796cd7f14eb15e82e8780dee628` |
+| Consolidated integration | `research/dec15-nss-performance-integration` | `03366f0a72f26706d5fa2e8ff7efb7794a27e3c4` |
+
+Issue #10 maintainer update: https://github.com/Sply-Dev/openwrt-archer-ax23-v2/issues/10#issuecomment-7732700727
+
+Outstanding hardware dependencies remain: synchronized sustained-rate series; complete external-radio ring/descriptor/RXDMA/WBM/REO and OCM/DDR counters; full Ethernet and CPU-port MIB reconciliation; attended on-device confirmation of pbuf initialization behavior; and QCN6122 TCL depth/firmware compatibility. The 1024-entry QCN6122 TCL experiment remains NO-GO until those prerequisites are met.
