@@ -8,7 +8,7 @@
  VERBOSE=
  
  [ -e /dev/stdin ] && STDIN=/dev/stdin || STDIN=/proc/self/fd/0
-@@ -16,28 +17,166 @@ die() {
+@@ -16,28 +17,175 @@ die() {
  	exit 1
  }
  
@@ -62,10 +62,17 @@
 +	return 0
 +}
 +
++# Wired-only ECM (nss-dwmac-up, mode=wired-ecm) refuses only flowtables:
++# scripts, stop and flush stay allowed there. Any other or unreadable marker
++# is the experimental Wi-Fi NSS owner and keeps every check.
++nss_ecm_wired_only() {
++	[ "$(cat "$NSS_ECM_FLOW_OWNER" 2>/dev/null)" = mode=wired-ecm ]
++}
++
 +nss_ecm_flowtable_conflict() {
 +	local ruleset="$1" live
 +	NSS_ECM_CONFLICT_REASON='could not verify fw4 flow ownership'
-+	nss_ecm_script_include_check || return 1
++	nss_ecm_wired_only || nss_ecm_script_include_check || return 1
 +	nss_ecm_include_conflict "$ruleset" || return 1
 +	live="$(nft list flowtables 2>/dev/null)" || return 1
 +	if printf '%s\n%s\n' "$ruleset" "$live" |
@@ -136,6 +143,8 @@
 +	}
 +	if ! nss_ecm_flowtable_conflict "$ruleset"; then
 +		restore_nss_guard_state "$backup"
++		nss_ecm_wired_only &&
++			die "NSS ECM owns flow acceleration; refusing fw4 change: $NSS_ECM_CONFLICT_REASON. The saved setting takes effect after a reboot, when ECM stays unloaded."
 +		die "NSS ECM owns flow acceleration; refusing fw4 change: $NSS_ECM_CONFLICT_REASON. Reboot into host Wi-Fi mode before changing flow ownership."
 +	fi
 +	if [ "$action" = restart ] && ! printf '%s\n' "$ruleset" | nft $VERBOSE -c -f "$STDIN"; then
@@ -193,7 +202,7 @@
  }
  
  print() {
-@@ -48,29 +187,27 @@ print() {
+@@ -48,29 +196,27 @@ print() {
  stop() {
  	{
  		flock -x 1000
@@ -202,7 +211,7 @@
 -		rm -f $STATE
 -
 -	} 1000>$LOCK
-+		[ ! -e "$NSS_ECM_FLOW_OWNER" ] || die "NSS ECM flow ownership is armed; refusing fw4 stop. Reboot with wifi_offload=0 before changing ownership."
++		[ ! -e "$NSS_ECM_FLOW_OWNER" ] || nss_ecm_wired_only || die "NSS ECM flow ownership is armed; refusing fw4 stop. Reboot with wifi_offload=0 before changing ownership."
 +		stop_unlocked
 +	} 1000>"$LOCK"
  }
@@ -218,7 +227,7 @@
 -
 -		rm -f $STATE
 -	} 1000>$LOCK
-+		[ ! -e "$NSS_ECM_FLOW_OWNER" ] || die "NSS ECM flow ownership is armed; refusing fw4 flush. Reboot with wifi_offload=0 before changing ownership."
++		[ ! -e "$NSS_ECM_FLOW_OWNER" ] || nss_ecm_wired_only || die "NSS ECM flow ownership is armed; refusing fw4 flush. Reboot with wifi_offload=0 before changing ownership."
 +		flush_unlocked
 +	} 1000>"$LOCK"
  }
@@ -228,7 +237,7 @@
 -		flock -x $LOCK utpl -S $MAIN | nft $VERBOSE -f $STDIN
 +	{
 +		flock -x 1000
-+		if [ -e "$NSS_ECM_FLOW_OWNER" ] && ! nss_ecm_script_include_check; then
++		if [ -e "$NSS_ECM_FLOW_OWNER" ] && ! nss_ecm_wired_only && ! nss_ecm_script_include_check; then
 +			die "NSS ECM owns flow acceleration; refusing reload-sets: $NSS_ECM_CONFLICT_REASON."
 +		fi
 +		ACTION=reload-sets utpl -S "$MAIN" | nft $VERBOSE -f "$STDIN"
@@ -236,7 +245,7 @@
  }
  
  lookup() {
-@@ -105,9 +242,7 @@ case "$1" in
+@@ -105,9 +251,7 @@ case "$1" in
  		flush
  	;;
  	restart)

@@ -10,7 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVICE = ROOT / "package/nss/nss-tools/files/nss-dwmac-up"
-START = "# ECM decelerates a flow on its conntrack DESTROY event."
+START = "# Wired-only flow ownership: an nft flowtable takes established flows ahead"
 END = "# The PPPoE manager only learns sessions that are created after it loads"
 DEBUGFS_PARAMETER = "/sys/kernel/debug/ecm/ecm_classifier_default/accel_delay_pkts"
 NSS_FRONT_END = "/sys/kernel/debug/ecm/ecm_nss_ipv4"
@@ -27,7 +27,8 @@ class EcmStartupTests(unittest.TestCase):
         cls.block = source[begin:end]
 
     def run_block(self, modprobe_rc=0, ready=True, sysctl_ok=True, preloaded=False,
-                  nss_front_end=True, activation="experimental"):
+                  nss_front_end=True, activation="experimental", flow_offloading="0",
+                  live_flowtable=False):
         with tempfile.TemporaryDirectory(prefix="ax23-ecm-start-") as temp:
             root = Path(temp)
             bin_dir = root / "bin"
@@ -56,12 +57,19 @@ class EcmStartupTests(unittest.TestCase):
                 "esac\n")
             (bin_dir / "nss-wifi-experiment").write_text(
                 "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$NSS_TEST_STATE_LOG\"\n")
+            (bin_dir / "uci").write_text("#!/bin/sh\nprintf '%s\\n' \"$NSS_TEST_FLOW_OFFLOADING\"\n")
+            (bin_dir / "nft").write_text(
+                "#!/bin/sh\n[ \"$NSS_TEST_LIVE_FLOWTABLE\" = 1 ] && printf '\\tflowtable ft {\\n'\nexit 0\n")
+            owner = root / "nss-ecm-flow-owner"
             for f in bin_dir.iterdir():
                 f.chmod(0o755)
             block = (self.block.replace(DEBUGFS_PARAMETER, str(param))
                      .replace(NSS_FRONT_END, str(front))
                      .replace(MODULE_DIR, str(module))
-                     .replace("/usr/sbin/nss-wifi-experiment", str(bin_dir / "nss-wifi-experiment")))
+                     .replace("/usr/sbin/nss-wifi-experiment", str(bin_dir / "nss-wifi-experiment"))
+                     .replace("/run/nss-ecm-flow-owner", str(owner))
+                     .replace("/var/run/fw4.lock", str(root / "fw4.lock"))
+                     .replace("mkdir -p /var/run", f"mkdir -p {root}"))
             script = root / "case.sh"
             script.write_text(
                 "#!/bin/sh\nset +e\n"
@@ -79,8 +87,11 @@ class EcmStartupTests(unittest.TestCase):
                 "NSS_TEST_EVENTS": str(events),
                 "NSS_TEST_MODULE": str(module),
                 "NSS_TEST_SYSCTL_OK": "1" if sysctl_ok else "0",
+                "NSS_TEST_FLOW_OFFLOADING": flow_offloading,
+                "NSS_TEST_LIVE_FLOWTABLE": "1" if live_flowtable else "0",
             })
             result = subprocess.run(["sh", str(script)], env=env, text=True, capture_output=True, timeout=5)
+            self.owner = owner.read_text() if owner.exists() else None
             return (
                 result,
                 state_log.read_text() if state_log.exists() else "",
@@ -145,6 +156,35 @@ class EcmStartupTests(unittest.TestCase):
         order = [s.index("net.netfilter.nf_conntrack_events=1"), s.index("modprobe ecm front_end_selection=1"),
                  s.index("ecm_db/defunct_all"), s.index("echo f > /proc/net/nf_conntrack")]
         self.assertEqual(order, sorted(order))
+
+    # F2: wired-only ECM and nft flow offloading never both own flows.
+    def test_wired_flow_offloading_keeps_ecm_unloaded(self):
+        for kw in ({"flow_offloading": "1"}, {"live_flowtable": True}):
+            with self.subTest(**kw):
+                result, _, _, calls, events = self.run_block(activation="disabled", **kw)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("flow offloading is enabled - ECM is not loaded", result.stdout)
+                self.assertNotIn("modprobe", calls)
+                self.assertEqual(events, "2\n")
+                self.assertIsNone(self.owner)
+
+    def test_wired_ecm_records_its_flow_ownership(self):
+        result, _, _, calls, _ = self.run_block(activation="disabled")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("modprobe ecm", calls)
+        self.assertEqual(self.owner, "mode=wired-ecm\n")
+
+    def test_wired_ecm_without_nss_front_end_records_nothing(self):
+        result, _, _, _, _ = self.run_block(activation="disabled", preloaded=True, nss_front_end=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIsNone(self.owner)
+
+    def test_experimental_mode_ignores_flow_offloading_here_and_keeps_its_marker(self):
+        # flow-arm already refused flowtables; this block never writes the wired marker.
+        result, _, _, calls, _ = self.run_block(flow_offloading="1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("modprobe ecm", calls)
+        self.assertIsNone(self.owner)
 
 
 if __name__ == "__main__":

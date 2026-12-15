@@ -379,6 +379,44 @@ esac
 
 
     # --- include bypasses (Dec 15 review) ---
+    # F2: wired-only ECM (nss-dwmac-up writes mode=wired-ecm) refuses only flowtables.
+    def test_wired_owner_refuses_luci_flow_offloading_reload(self):
+        self.marker.write_text("mode=wired-ecm\n")
+        self.rules.write_text(FLOWTABLE_RULESET)
+        self.state.write_text("previous-state\n")
+        result = self.run_fw4("reload")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("takes effect after a reboot, when ECM stays unloaded", result.stderr)
+        self.assertEqual(self.state.read_text(), "previous-state\n")
+        self.assertFalse(self.apply_log.exists())
+
+    def test_wired_owner_refuses_flowtable_in_nftables_d(self):
+        self.marker.write_text("mode=wired-ecm\n")
+        d = self.nft_dir({"20-ft.nft": "flowtable ft { hook ingress priority 0; }\n"})
+        self.rules.write_text(self.include_ruleset(f"{d}/*.nft"))
+        result = self.run_fw4("start")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.apply_log.exists())
+
+    def test_wired_owner_keeps_script_includes_stop_and_flush(self):
+        self.marker.write_text("mode=wired-ecm\n")
+        self.env["NSS_TEST_SCRIPT_INCLUDE"] = "1"
+        result = self.run_fw4("start")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(self.apply_log.exists())
+        for action in ("stop", "flush"):
+            with self.subTest(action=action):
+                self.state.write_text("previous-state\n")
+                result = self.run_fw4(action)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_unknown_owner_marker_keeps_strict_checks(self):
+        self.marker.write_text("mode=wired-ecm-but-not-quite\n")
+        self.env["NSS_TEST_SCRIPT_INCLUDE"] = "1"
+        result = self.run_fw4("start")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("type=script include", result.stderr)
+
     def include_ruleset(self, *paths):
         return "table inet fw4 {\n" + "".join(f'\tinclude "{p}"\n' for p in paths) + "}\n"
 
