@@ -1,0 +1,90 @@
+From: AX23 v2 Wi-Fi NSS research line
+Subject: [PATCH] ath11k: nss: forget the NSS context once it is unregistered
+
+ab->nss.ctx and ar->nss.ctx were set at registration and never cleared,
+so the teardown helpers could not tell a registered SoC or radio from one
+that was never registered or was already torn down:
+
+- ath11k_nss_init(): a core that is not NSS_STATE_INITIALIZED jumped to
+  "free" after nss_register_wifili_if() succeeded, leaving the wifili
+  interface registered; every error path also left ab->nss.ctx set.
+- ath11k_nss_reset() (SOC_RESET) had no ctx guard: after a failed init,
+  or a second teardown (setup failure, then core_pdev_destroy or a failed
+  recovery), it sent SOC_RESET through a stale or NULL context.
+- ath11k_nss_pdev_deinit(): a radio whose pdev init failed, or that was
+  already deinited, sent PDEV_DEINIT through a stale ar->nss.ctx and
+  unregistered/freed its dynamic node a second time.
+
+Unregister on the INITIALIZED-state failure, clear the context wherever
+it is unregistered, and make reset and pdev deinit no-ops without one.
+ath11k_nss_stop() already returns early when ab->nss.ctx is NULL.
+
+Evidence class: SOURCE VERIFIED, TARGET COMPILED (see validation notes);
+not hardware tested.
+---
+diff --git a/drivers/net/wireless/ath/ath11k/nss.c b/drivers/net/wireless/ath/ath11k/nss.c
+--- a/drivers/net/wireless/ath/ath11k/nss.c
++++ b/drivers/net/wireless/ath/ath11k/nss.c
+@@ -3159,7 +3159,7 @@
+ 
+ 	if (nss_cmn_get_state(nss_contex) != NSS_STATE_INITIALIZED) {
+ 		ath11k_warn(ab, "nss state in default init state\n");
+-		goto free;
++		goto unregister;
+ 	}
+ 
+ 	/* The registered soc context is stored in ab, and will be used for
+@@ -3206,6 +3206,7 @@
+ 
+ unregister:
+ 	nss_unregister_wifili_if(ab->nss.if_num);
++	ab->nss.ctx = NULL;
+ free:
+ 	ath11k_nss_tx_desc_mem_free(ab);
+ 	kfree(wlmsg);
+@@ -3399,6 +3400,7 @@
+ 	kfree(wlmsg);
+ unregister:
+ 	nss_unregister_wifili_radio_if(ar->nss.if_num);
++	ar->nss.ctx = NULL;
+ dealloc:
+ 	nss_dynamic_interface_dealloc_node(ar->nss.if_num, dyn_if_type);
+ 	return ret;
+@@ -3469,6 +3471,10 @@
+ 	nss_tx_status_t status;
+ 	int ret;
+ 
++	/* Nothing registered, or already reset and unregistered. */
++	if (!ab->nss.ctx)
++		return;
++
+ 	ath11k_dbg(ab, ATH11K_DBG_NSS, "NSS reset\n");
+ 	wlmsg = kzalloc(sizeof(struct nss_wifili_msg), GFP_ATOMIC);
+ 	if (!wlmsg) {
+@@ -3512,6 +3518,7 @@
+ 
+ 	/* Unregister wifili interface */
+ 	nss_unregister_wifili_if(ab->nss.if_num);
++	ab->nss.ctx = NULL;
+ 
+ free:
+ 	kfree(wlmsg);
+@@ -3595,6 +3602,10 @@
+ 	if (!ar)
+ 		return -ENODEV;
+ 
++	/* This radio never registered with NSS, or was already deinited. */
++	if (!ar->nss.ctx)
++		return 0;
++
+ 	ath11k_dbg(ab, ATH11K_DBG_NSS, "NSS pdev %d deinit\n", radio_id);
+ 	dyn_if_type = ath11k_nss_get_dynamic_interface_type(ab);
+ 
+@@ -3651,6 +3662,7 @@
+ 
+ 	nss_dynamic_interface_dealloc_node(ar->nss.if_num, dyn_if_type);
+ 	nss_unregister_wifili_radio_if(ar->nss.if_num);
++	ar->nss.ctx = NULL;
+ free:
+ 	kfree(wlmsg);
+ 	return ret;

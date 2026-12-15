@@ -1,0 +1,205 @@
+From: AX23 v2 Wi-Fi NSS research line
+Subject: [PATCH] nss_n2h: fail closed when adding the extra pbuf pool
+
+dev.nss.n2hcfg.extra_pbuf_core{0,1} (written once by qca-nss-pbuf) hands
+host pages to the NSS firmware in messages of 32 pages. Its error paths:
+
+- The sysctl handler returned nss_tx_status_t (NSS_TX_FAILURE = 1,
+  NSS_TX_FAILURE_NOT_READY = 3) from the proc handler. A positive return
+  is taken as the byte count of write(), so a failed configuration looked
+  like a successful, short write.
+- A NACK or a send failure kfree()d the batch without dma_unmap_single().
+- The dma_map_single() result was not checked.
+- kzalloc(GFP_ATOMIC) in a sleeping sysctl write, with BUG_ON() when the
+  first page of a batch could not be allocated.
+- The message was a function-static struct shared by both cores and
+  initialised before the per-core semaphore; the semaphore was taken per
+  32-page batch, and the "already configured" check ran outside it, so
+  two writers could interleave batches or both add a pool.
+- The completion was never re-initialised. After a timed-out batch (the
+  firmware may still own its pages) a late NACK would complete the wait
+  of a later batch, which would then be freed while the firmware
+  owned it.
+
+Return 0 or a negative errno (-EAGAIN not ready, -EPERM already set,
+-ENOMEM, -EIO send failure or NACK, -ETIMEDOUT); unmap before freeing;
+check the mapping; allocate with GFP_KERNEL and fail with -ENOMEM; hold
+the semaphore for the whole pool with a per-call message; re-initialise
+the completion before each batch; and after a timeout leave that batch
+to the firmware and refuse any further pool on that core (-EIO).
+Batches already acknowledged stay with the firmware and are accounted in
+buf_sz_allocated, as before.
+
+Evidence class: SOURCE VERIFIED; HOST TESTED (extracted-function harness,
+tests/host/test_ax23_nss_n2h_buf_pool.py); TARGET COMPILED only with the
+integration build. Not hardware tested.
+---
+--- a/nss_n2h.c
++++ b/nss_n2h.c
+@@ -1193,92 +1193,131 @@
+ 	return NSS_TX_FAILURE;
+ }
+ 
+-static inline void nss_n2h_buf_pool_free(struct nss_n2h_buf_pool *buf_pool)
++/*
++ * Pages the firmware may still own after a timed-out request are never
++ * freed, and no further request is sent on that core: a late ACK for the
++ * lost request would otherwise complete the wait of the next one.
++ */
++static bool nss_n2h_buf_pool_wedged[NSS_CORE_MAX];
++
++static void nss_n2h_buf_pool_free(struct nss_ctx_instance *nss_ctx, struct nss_n2h_buf_pool *buf_pool)
+ {
+ 	int page_count;
++
+ 	for (page_count = 0; page_count < buf_pool->nss_buf_num_pages; page_count++) {
++		dma_unmap_single(nss_ctx->dev, buf_pool->nss_buf_pool_addr[page_count], PAGE_SIZE, DMA_TO_DEVICE);
+ 		kfree((void *)buf_pool->nss_buf_pool_vaddr[page_count]);
+ 	}
+ }
+ 
+ /*
+- * nss_n2h_buf_cfg()
+- *	Send Message to NSS to enable pbufs.
++ * nss_n2h_buf_pool_cfg()
++ *	Give the NSS extra pbuf pages; 0 or a negative errno.
+  */
+-static nss_tx_status_t nss_n2h_buf_pool_cfg(struct nss_ctx_instance *nss_ctx,
++static int nss_n2h_buf_pool_cfg(struct nss_ctx_instance *nss_ctx,
+ 					int buf_pool_size, nss_core_id_t core_num)
+ {
+-	static struct nss_n2h_msg nnm;
++	struct nss_n2h_msg *nnm;
+ 	struct nss_n2h_buf_pool *buf_pool;
+ 	nss_tx_status_t nss_tx_status;
+-	int ret;
++	int ret = 0;
+ 	int page_count;
+ 	int num_pages = ALIGN(buf_pool_size, PAGE_SIZE)/PAGE_SIZE;
+ 
+ 	nss_assert(core_num < NSS_CORE_MAX);
+ 
+ 	if (unlikely(nss_ctx->state != NSS_CORE_STATE_INITIALIZED)) {
+-		return NSS_TX_FAILURE_NOT_READY;
++		return -EAGAIN;
+ 	}
+ 
+-	nss_n2h_msg_init(&nnm, NSS_N2H_INTERFACE, NSS_METADATA_TYPE_N2H_ADD_BUF_POOL,
+-			sizeof(struct nss_n2h_buf_pool),
+-			nss_n2h_bufs_cfg_callback,
+-			(void *)core_num);
++	nnm = kzalloc(sizeof(*nnm), GFP_KERNEL);
++	if (!nnm) {
++		return -ENOMEM;
++	}
+ 
+-	do {
++	/*
++	 * One configuration at a time per core, for the whole pool.
++	 */
++	down(&nss_n2h_bufcp[core_num].sem);
++	if (nss_n2h_buf_pool_wedged[core_num]) {
++		ret = -EIO;
++		goto out;
++	}
+ 
+-		down(&nss_n2h_bufcp[core_num].sem);
++	if (nss_ctx->buf_sz_allocated) {
++		ret = -EPERM;
++		goto out;
++	}
+ 
+-		buf_pool = &nnm.msg.buf_pool;
++	buf_pool = &nnm->msg.buf_pool;
++	while (num_pages) {
++		nss_n2h_msg_init(nnm, NSS_N2H_INTERFACE, NSS_METADATA_TYPE_N2H_ADD_BUF_POOL,
++				sizeof(struct nss_n2h_buf_pool),
++				nss_n2h_bufs_cfg_callback,
++				(void *)core_num);
+ 		buf_pool->nss_buf_page_size = PAGE_SIZE;
+ 
+ 		for (page_count = 0; page_count < MAX_PAGES_PER_MSG && num_pages; page_count++, num_pages--) {
+-			void *kern_addr = kzalloc(PAGE_SIZE, GFP_ATOMIC);
++			void *kern_addr = kzalloc(PAGE_SIZE, GFP_KERNEL);
++			dma_addr_t dma_addr;
++
+ 			if (!kern_addr) {
+-				BUG_ON(!page_count);
++				break;
++			}
++
++			dma_addr = dma_map_single(nss_ctx->dev, kern_addr, PAGE_SIZE, DMA_TO_DEVICE);
++			if (unlikely(dma_mapping_error(nss_ctx->dev, dma_addr))) {
++				kfree(kern_addr);
+ 				break;
+ 			}
+ 
+ 			kmemleak_not_leak(kern_addr);
+ 			buf_pool->nss_buf_pool_vaddr[page_count] = (nss_ptr_t)kern_addr;
+-			buf_pool->nss_buf_pool_addr[page_count] = dma_map_single(nss_ctx->dev, kern_addr, PAGE_SIZE, DMA_TO_DEVICE);
++			buf_pool->nss_buf_pool_addr[page_count] = dma_addr;
+ 		}
+ 
+ 		buf_pool->nss_buf_num_pages = page_count;
+-		nss_tx_status = nss_n2h_tx_msg(nss_ctx, &nnm);
+-		if (nss_tx_status != NSS_TX_SUCCESS) {
++		if (page_count < MAX_PAGES_PER_MSG && num_pages) {
++			nss_warning("%px: out of memory for pbuf pages\n", nss_ctx);
++			nss_n2h_buf_pool_free(nss_ctx, buf_pool);
++			ret = -ENOMEM;
++			goto out;
++		}
+ 
+-			nss_n2h_buf_pool_free(buf_pool);
++		reinit_completion(&nss_n2h_bufcp[core_num].complete);
++		nss_tx_status = nss_n2h_tx_msg(nss_ctx, nnm);
++		if (nss_tx_status != NSS_TX_SUCCESS) {
++			nss_n2h_buf_pool_free(nss_ctx, buf_pool);
+ 			nss_warning("%px: nss_tx error setting pbuf\n", nss_ctx);
+-			goto failure;
++			ret = -EIO;
++			goto out;
+ 		}
+ 
+ 		/*
+ 		 * Blocking call, wait till we get ACK for this msg.
+ 		 */
+-		ret = wait_for_completion_timeout(&nss_n2h_bufcp[core_num].complete, msecs_to_jiffies(NSS_CONN_CFG_TIMEOUT));
+-		if (ret == 0) {
+-			nss_warning("%px: Waiting for ack timed out\n", nss_ctx);
+-			goto failure;
++		if (!wait_for_completion_timeout(&nss_n2h_bufcp[core_num].complete, msecs_to_jiffies(NSS_CONN_CFG_TIMEOUT))) {
++			nss_warning("%px: Waiting for ack timed out, leaving %d pbuf pages to the firmware\n",
++					nss_ctx, page_count);
++			nss_n2h_buf_pool_wedged[core_num] = true;
++			ret = -ETIMEDOUT;
++			goto out;
+ 		}
+ 
+ 		/*
+-		 * ACK/NACK received from NSS FW
++		 * NACK: the firmware did not take the pages.
+ 		 */
+ 		if (NSS_FAILURE == nss_n2h_bufcp[core_num].response) {
+-
+-			nss_n2h_buf_pool_free(buf_pool);
+-			goto failure;
++			nss_n2h_buf_pool_free(nss_ctx, buf_pool);
++			ret = -EIO;
++			goto out;
+ 		}
++	}
+ 
+-		up(&nss_n2h_bufcp[core_num].sem);
+-	} while(num_pages);
+-
+-	return NSS_TX_SUCCESS;
+-failure:
++out:
+ 	up(&nss_n2h_bufcp[core_num].sem);
+-	return NSS_TX_FAILURE;
++	kfree(nnm);
++	return ret;
+ }
+ 
+ /*

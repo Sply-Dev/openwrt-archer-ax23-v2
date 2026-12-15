@@ -71,6 +71,14 @@ rm "$dst/patches/subsys/007-netfilter-flowtable-restore-ieee80211-forward-path.p
 #    they sort after nss-extra/ath11k/999-998 and apply last.
 cp "$here"/ath11k-ports/999-999-*.patch "$dst/patches/nss-extra/ath11k/"
 
+# 3b. AX23 qca-nss-drv ports; 0999-* sorts after the pinned feed's patches.
+#     The feed must be the pinned checkout inside this tree, never a linked
+#     source directory shared with other trees.
+nd="$core/feeds/nss/qca-nss-drv"
+test ! -L "$core/feeds/nss"
+test "$(git -C "$core/feeds/nss" rev-parse HEAD)" = dfbcb50228166ce3d4a4b30ca9716ee48c5f97ab
+cp "$here"/nss-drv-ports/0999-*.patch "$nd/patches/"
+
 # 4. Kernel: reference remoteproc/SCM/DT patches the ath11k user-PD model
 #    needs. Named to apply after every AX23 qualcommax patch, which is the
 #    order they were verified in (dry run against the fully patched tree).
