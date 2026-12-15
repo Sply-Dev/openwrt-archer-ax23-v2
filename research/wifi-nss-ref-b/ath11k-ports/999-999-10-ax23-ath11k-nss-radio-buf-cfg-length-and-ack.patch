@@ -1,0 +1,73 @@
+From: AX23 v2 Wi-Fi NSS research line
+Subject: [PATCH] ath11k: nss: send the whole radio config message and wait for it
+
+NSS_WIFILI_RADIO_BUF_CFG carries struct nss_wifili_radio_cfg_msg
+(radio_if_num + a union holding nss_wifili_radio_buf_cfg_msg), 12 bytes,
+but the declared length was sizeof(struct nss_wifili_radio_buf_cfg_msg),
+8 bytes: 4 short, the declared payload ending before "range". The host
+copies the whole nss_wifili_msg either way, so the bytes are in the
+buffer; what the firmware does with a short cm.len is not known. Every
+other wifili sender declares the size of the union member it fills.
+
+It was also sent with no callback. nss_wifili_handler() drops a
+response whose cm.cb is NULL (only NOTIFY responses get the registered
+callback), so a NACK was never seen: the "TX desc radio limit" loop only
+reported a host-side send failure.
+
+Send sizeof(struct nss_wifili_radio_cfg_msg), route the response through
+ath11k_nss_wifili_event_receive() like the other synchronous wifili
+messages (it is called during pdev init, under the same serialisation
+as PDEV_INIT), and wait for the ACK with the usual timeout. The existing
+caller already warns per range on error and does not fail the radio.
+
+Evidence class: SOURCE VERIFIED against nss_wifili_if.h, TARGET COMPILED;
+whether the firmware ever honoured the 8-byte form is HYPOTHESIS; not
+hardware tested.
+---
+diff --git a/drivers/net/wireless/ath/ath11k/nss.c b/drivers/net/wireless/ath/ath11k/nss.c
+--- a/drivers/net/wireless/ath/ath11k/nss.c
++++ b/drivers/net/wireless/ath/ath11k/nss.c
+@@ -374,6 +374,7 @@
+ 	case NSS_WIFILI_SOC_RESET_MSG:
+ 	case NSS_WIFILI_STOP_MSG:
+ 	case NSS_WIFILI_PDEV_DEINIT_MSG:
++	case NSS_WIFILI_RADIO_BUF_CFG:
+ 		ab->nss.response = response;
+ 		complete(&ab->nss.complete);
+ 		break;
+@@ -2787,18 +2788,32 @@
+ 	buf_cfg->range = range;
+ 	buf_cfg->buf_cnt = buf_sz;
+ 
++	/* The payload is the whole radio config message: radio_if_num and
++	 * the buffer config in its union, as for every other wifili message.
++	 */
+ 	nss_cmn_msg_init(&wlmsg->cm, ar->ab->nss.if_num,
+ 			 NSS_WIFILI_RADIO_BUF_CFG,
+-			 sizeof(struct nss_wifili_radio_buf_cfg_msg),
+-			 NULL, NULL);
++			 sizeof(struct nss_wifili_radio_cfg_msg),
++			 (nss_wifili_msg_callback_t)ath11k_nss_wifili_event_receive, NULL);
++
++	reinit_completion(&ar->ab->nss.complete);
++	ar->ab->nss.response = ATH11K_NSS_MSG_ACK;
+ 
+ 	status = nss_wifili_tx_msg(ar->nss.ctx, wlmsg);
+ 	if (status != NSS_TX_SUCCESS) {
+ 		ath11k_warn(ar->ab, "nss radio buf cfg send failed %d\n", status);
+ 		ret = -EINVAL;
++	} else if (!wait_for_completion_timeout(&ar->ab->nss.complete,
++						msecs_to_jiffies(ATH11K_NSS_MSG_TIMEOUT_MS))) {
++		ath11k_warn(ar->ab, "nss radio buf cfg range %d: no response\n", range);
++		ret = -ETIMEDOUT;
++	} else if (ar->ab->nss.response != ATH11K_NSS_MSG_ACK) {
++		ath11k_warn(ar->ab, "nss radio buf cfg range %d: firmware response %d\n",
++			    range, ar->ab->nss.response);
++		ret = -EINVAL;
+ 	} else {
+ 		ath11k_dbg(ar->ab, ATH11K_DBG_NSS,
+-			   "nss radio cfg message range:%d buf_sz:%d if_num:%d ctx:%p\n",
++			   "nss radio cfg message range:%d buf_sz:%d if_num:%d ctx:%p acked\n",
+ 			   range, buf_sz, ar->nss.if_num, ar->nss.ctx);
+ 	}
+ 
