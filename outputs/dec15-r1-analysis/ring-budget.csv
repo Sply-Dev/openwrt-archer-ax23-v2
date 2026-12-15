@@ -1,0 +1,6 @@
+ipq_entries,qcn_entries,tcl_bytes_both,extra_dma_bytes,extra_pages,largest_tcl_order,completion_bytes_both,descriptor_bytes_both,descriptor_pages_both,extra_host_metadata_bytes,final_proxy_KiB,min_endpoint_proxy_KiB,above_floor_at_min_KiB
+512,512,32768,0,0,2,262144,1966560,484,0,55528,52832,36448
+512,1024,49152,16384,4,3,262144,1966560,484,0,55512,52816,36432
+512,2048,81920,49152,12,4,262144,1966560,484,0,55480,52784,36400
+1024,1024,65536,32768,8,3,262144,1966560,484,0,55496,52800,36416
+2048,2048,131072,98304,24,4,262144,1966560,484,0,55432,52736,36352
