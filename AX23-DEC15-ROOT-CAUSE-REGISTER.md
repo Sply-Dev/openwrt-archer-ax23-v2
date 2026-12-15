@@ -1,0 +1,36 @@
+# AX23 Dec 15 R1 root-cause register
+
+This register separates observed defects from mechanisms that still need controlled hardware evidence. Priority reflects safety and explanatory value, not certainty.
+
+| Priority | Finding | Status and evidence | What it explains / does not explain | Next action |
+|---|---|---|---|---|
+| P0 | E snapshot collector truncates WIFILI debugfs output before the attached QCN6122 block | **Confirmed tooling defect.** Legacy captures stop after internal IPQ5018 PDEV counters; collector used a filtered `head -40` path. Telemetry commit `83baf0d` removes this cap and retains raw blocks. | Prevented inspection of QCN6122 drop/TCL/descriptor counters; does not itself cause datapath instability. | Task 4: capture complete schema-v2 E snapshots for matched ON 5 GHz traffic runs. Verify INTERNAL/ATTACH/PDEV identities and compare every counter delta. |
+| P1 | 256 MiB pbuf profile's requested Wi-Fi pool value 0 may be rejected before firmware acknowledgement | **Confirmed source-level configuration/validation gap** from the Dec 15 source review. NSS N2H enforces a minimum of 32; sysctl readback can remain cached at zero when the attempted write is rejected/suppressed. | Passing a readback check does not demonstrate firmware accepted pool=0. Not evidence of packet loss or the observed rate collapse. | Task 5: on unchanged firmware, collect write return/log evidence and readback around activation; inspect ACK/status path. Do not change values until ownership and recovery procedure are established. Keep explicit distinction between requested, accepted, and firmware-effective state. |
+| P1 | ON 5 GHz GMAC RX excess/LAN1 TX ratio is about 1.776 | **Confirmed counter discrepancy**, reproduced from NSS eth0 RX-offloaded + RX-to-host deltas minus DSA WAN RX, divided by DSA LAN1 TX: 1.77567, 1.77596, 1.77772. | Correlates with the three ON 5 GHz runs and reported rate drops. Counters do not identify duplicate traffic, PAUSE, switch accounting, or loss as cause. 2.4 GHz dips occur without this spike, so it cannot explain all instability. | Task 4: collect before/after `ethtool -S eth0`, `wan`, `lan1`, especially `s00_p06_*`, `dot3OutPauseFrames`, `mmc_rx_pause_frames`, multicast, unicast and octets. Align timestamps with traffic windows and compare independently counted directions. |
+| P2 | OCM payload allocation failures rise under ON load | **Confirmed measurements:** 5 GHz +72,776/+70,578/+43,073; 2.4 GHz 0/+2,888/+1,474. OCM no-payload failures also rise by 2–69. DDR pool allocation-failure deltas remain zero with about 13k of 14,884 free. | Consistent with OCM pressure and fallback to DDR. Not equivalent to packet loss; no corresponding captured NSS queue-drop or completion-error increment. | Task 5: preserve separate OCM and DDR total/free/failure counters; add ACK/readback evidence and full `n2h`/WIFILI capture. Correlate failure deltas with queue/drop and per-radio counters during short repeatable traffic windows. |
+| P2 | High host CPU/softirq load is substantially reduced on ON 5 GHz | **Confirmed derived comparison:** OFF CPU0 38.67–47.48%, ON 4.40–7.95%; ON CPU0 softirq 0.02–3.04%. | Supports successful NSS host-load reduction, but does not show stable throughput or prove flow ownership. | Task 4: repeat with synchronized traffic intervals and per-core `/proc/stat`, `/proc/softirqs`, IRQ/NAPI, NSS and radio counters; calculate rates over the actual load window. |
+| P2 | Ring/descriptor/TCL pressure during 5 GHz instability is unknown | **Unresolved due missing telemetry.** Captures predate full schema-v2 WIFILI counters and omit usable per-run `soc_dp_stats`; present `tx_resource_stats` reports NSS ownership/inactive host TX and no failures. | Cannot establish ring exhaustion, descriptor shortage, or that ring resizing would help. | Task 6: on unchanged configuration, gather full `soc_dp_stats`, `tx_resource_stats`, WIFILI TCL/descriptor/WBM/REO/RXDMA counters before/after and during each controlled run. Change only one ring variable after a measured pressure signal. |
+| P3 | Firmware recovery, completion errors, host allocation errors, and captured queue drops | **No increment observed** in these 12 matched pairs. Legacy truncation limits attached-radio error/drop coverage. | Rules out only the counters and windows captured; does not rule out unobserved/transient errors. | Include full kernel log and complete per-radio error/drop fields in Task 4; preserve zero as measured only when the source was present. |
+
+## Task order and gates
+
+### Task 4 — Capture completeness and discrepancy attribution
+
+Use the already corrected telemetry collector and unchanged firmware. Capture complete schema-v2 E snapshots and read-only `ethtool -S` on eth0/wan/lan1 immediately around repeatable 2.4 and 5 GHz traffic runs. Record exact traffic start/end, direction, protocol, offered load and client-side receive rate. Required outputs: raw NSS status, WIFILI INTERNAL/ATTACH/PDEV counters, n2h/IPv4/IPv6, ath11k `soc_dp_stats` and `tx_resource_stats`, CPU/softirq/IRQ deltas, switch/GMAC MIBs and memory. No counter omissions may be interpreted as zero.
+
+### Task 5 — Pbuf acknowledgement and pressure
+
+Keep the current image and settings fixed while establishing whether the configured `n2h_wifi_pool` write is accepted by the driver/firmware. Capture command exit, relevant kernel warning/ACK, readback semantics, OCM/DDR totals/free/failure counters and corresponding drop/error counters. Treat OCM allocation failures as allocation-path evidence only. Do not tune pbuf sizes until a safe, acknowledged setting and rollback/stop criteria are documented.
+
+### Task 6 — Ring/descriptor memory diagnosis
+
+First establish a baseline with complete per-radio TCL, descriptor, WBM, REO, RXDMA, completion and ath11k datapath counters aligned to measured traffic intervals. Compare peaks and deltas, memory headroom, buddy orders and slab/unreclaimable changes. Only if a specific resource shows exhaustion should a single ring/resource parameter be varied in an isolated attended run; retain the same workload and stop on recovery, allocation, thermal or connectivity errors. These snapshots alone do not justify ring changes.
+
+## Competing explanations for throughput instability
+
+1. **Switch/GMAC flow-control or counter-accounting interaction** — supported as a lead by the 5 GHz-only ~1.776 ratio and flow-control-capable links, but unverified without pause and CPU-port MIB deltas.
+2. **Radio/NSS/host datapath resource pressure** — plausible from substantial OCM failure increments and absent attached-radio drop/descriptor evidence; no queue-drop, DDR failure, completion-error or recovery increment supports a confirmed loss mechanism.
+3. **Traffic/environment variance** — plausible because available issue text describes peaks and rapid falls without exact load intervals or synchronized offered/received rates. Not separable from router behavior in these captures.
+4. **Ring exhaustion** — currently weak/unsubstantiated: required full ring/TCL/descriptor telemetry is unavailable, so no ring resize is recommended before Task 6 evidence.
+
+No finding here establishes packet loss from OCM failures, sustained throughput from peaks, or individual flow acceleration from aggregate counters.
