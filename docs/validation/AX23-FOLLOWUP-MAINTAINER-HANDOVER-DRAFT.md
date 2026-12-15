@@ -53,8 +53,8 @@ hashes are in the integrated validation doc.
      and 2 alias `srng_list[0]`.
 3. **Hardware asks, in order** (RAM boot only, attended):
    1. ON-3b-equivalent boot with the correctness branch. Check the collector
-      output and the RADIO_BUF_CFG ACK in the log (patch 10 can add up to
-      4 × 5 s per radio if the firmware is silent).
+      output and the RADIO_BUF_CFG ACK in the log (patch 10 can add one 5 s
+      wait per radio if the firmware is silent).
    2. Wired-only boot. Check the pbuf values 802816 / 16336 and that the Wi-Fi
       pool is unchanged.
    3. Wired-only flow ownership: enable flow offloading in LuCI with ECM up.
