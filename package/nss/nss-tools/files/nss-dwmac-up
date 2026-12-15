@@ -412,7 +412,24 @@ if [ "$WIFI_ACTIVATION" = experimental ]; then
   }
 fi
 
-if ! modprobe ecm front_end_selection=1 2>/dev/null; then
+# ECM decelerates a flow on its conntrack DESTROY event. Since 6.x the
+# default nf_conntrack_events=2 gives a conntrack the event extension only
+# while a ctnetlink listener exists, so ECM would never hear of most
+# flows ending: events must be 1 before ECM loads (the conntracks created
+# before that are flushed below, once ECM is up).
+if ! sysctl -qw net.netfilter.nf_conntrack_events=1 2>/dev/null ||
+   [ "$(sysctl -n net.netfilter.nf_conntrack_events 2>/dev/null)" != 1 ]; then
+  if [ "$WIFI_ACTIVATION" = experimental ]; then
+    /usr/sbin/nss-wifi-experiment state failed_ecm || true
+    echo "ERROR: could not enable conntrack events for ECM; ECM was not loaded; reboot with wifi_offload=0"
+    exit 1
+  fi
+  echo "WARN: could not set net.netfilter.nf_conntrack_events=1 - ECM will miss conntrack destroy events"
+fi
+
+# Already loaded (a second run): modprobe would ignore front_end_selection,
+# so the NSS front end is checked below instead of assumed.
+if [ ! -d /sys/module/ecm ] && ! modprobe ecm front_end_selection=1 2>/dev/null; then
   if [ "$WIFI_ACTIVATION" = experimental ]; then
     /usr/sbin/nss-wifi-experiment state failed_ecm || true
     echo "ERROR: ECM module did not load after flow ownership was reserved; do not treat Wi-Fi NSS as active; reboot with wifi_offload=0"
@@ -439,6 +456,11 @@ else
     exit 1
   fi
   echo "WARN: ECM did not come up (no ecm_classifier_default in debugfs)"
+fi
+if [ "$WIFI_ACTIVATION" = experimental ] && [ ! -e /sys/kernel/debug/ecm/ecm_nss_ipv4 ]; then
+  /usr/sbin/nss-wifi-experiment state failed_ecm || true
+  echo "ERROR: ECM is loaded without its NSS front end; reboot with wifi_offload=0"
+  exit 1
 fi
 
 # The PPPoE manager only learns sessions that are created after it loads,
@@ -488,6 +510,9 @@ done
 # Drop any connections tracked before ECM loaded so they re-classify
 # through the accelerated path.
 echo 1 > /sys/kernel/debug/ecm/ecm_db/defunct_all 2>/dev/null
+# ...and drop the conntracks created without the event extension, so their
+# flows come back with it (what nss-up does on ipq807x).
+echo f > /proc/net/nf_conntrack 2>/dev/null
 
 # An nft flowtable (firewall.@defaults[0].flow_offloading) forwards an
 # established flow from its ingress hook, ahead of the hooks ECM classifies
