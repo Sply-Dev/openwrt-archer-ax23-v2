@@ -101,25 +101,23 @@ from the two logs, are:
 
 ## Target compile
 
-**NOT YET TARGET COMPILED with NSS. A rebuild is in progress.**
+**TARGET COMPILED (correctness branch). `MODULE_CHECKS=PASS`.**
 
 - Script: `outputs/dec15-followup/build/build-target-compile.sh`. Ubuntu WSL,
   own worktree of core `98b1185`, nss feed `dfbcb502`, ref `13b4ecf`.
-- First run: the toolchain, the kernel (6.18.55) and every module compiled,
-  and every module passed the checks (`module-check-correctness.log`):
+- The first run compiled ath11k without NSS. The cause was defconfig running
+  before staging; this is fixed, and the rebuild was `build-fix-config.sh`.
+- In the rebuild, ath11k and mac80211 depend on `qca-nss-drv`.
+- Module checks (`module-check-correctness.log`), on compat, cfg80211,
+  mac80211, ath11k, ath11k_ahb, qca-nss-drv and qca-dwmac-nss:
   - aarch64 ELF;
   - vermagic `6.18.55 SMP mod_unload aarch64`;
-  - all undefined symbols resolved;
-  - no GPL-only or namespace violations.
-- qca-nss-drv **with the 0999 n2h patch** is TARGET COMPILED.
-- That run's ath11k is not valid evidence. The script ran `make defconfig`
-  before staging, which dropped `ATH11K_NSS_SUPPORT`, so ath11k was built
-  without NSS and patches 09 and 10 were not compiled.
-- The script is fixed (stage → defconfig → assert symbols). The rebuild is
-  `build-fix-config.sh`.
-- Next: run `check-modules.sh /home/jfits/ax23-dec15-build/core`, which now
-  also requires ath11k to depend on qca-nss-drv. Then stage patch 11 and run
-  `check-modules.sh … experiment`.
+  - every undefined symbol resolved;
+  - no GPL-only or namespace violations;
+  - the n2h 0999 and ath11k 09 and 10 markers are in the compiled sources;
+  - the experiment marker is absent.
+- Not yet done: the experiment-branch compile (patch 11) and its
+  `check-modules.sh … experiment` run.
 
 ## Evidence register (this campaign)
 
