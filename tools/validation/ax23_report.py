@@ -10,6 +10,7 @@ Subcommands (all read files only, never contact a router):
   r1compare OFF ON      ramtest-3 R1 OFF/ON evidence dirs: throughput, latency, memory, CPU, stability
   bench DIR             median/range/outliers of ax23-ab-client.py summaries
   offload BEFORE AFTER  counter deltas between two `ax23-validate.sh E` snapshots
+  r1telemetry BEFORE AFTER schema-aware R1 raw telemetry comparison (INCONCLUSIVE)
   report DIR            Markdown report over every *.txt/*.csv/*.log in DIR
   redact FILE           print FILE with MACs, IPs, SSIDs and keys masked
 
@@ -312,20 +313,29 @@ def cmd_bench(args):
 
 # ------------------------------------------------------------------ offload verdict
 def counters(text):
-    out, sec = {}, ""
+    out, sec, wifili_seen = {}, "", False
     for line in text.splitlines():
         m = re.match(r"^\[(/[^\]]+)\]$", line)
         if m:
-            sec = "/".join(m.group(1).rsplit("/", 2)[-2:]) + "."
+            path = m.group(1)
+            sec = "/".join(path.rsplit("/", 2)[-2:]) + "."
             sec = sec.split("/", 1)[1] if sec.startswith("stats/") else sec
+            wifili_seen = path.endswith("/stats/wifili")
             continue
         if sec and re.match(r"^\s*\d+\s*$", line):  # single-value debugfs file
             out[sec.rstrip(".")] = int(line)
             continue
         if line.startswith("### "):
             sec = ""
+            wifili_seen = False
+        # NSS WIFILI stores an array index in the counter label. Preserve it as
+        # a distinct radio/PDEV key; duplicate labels are not summed together.
+        wm = re.match(r"\s*wifili\[(\d+)\]_(\w+)\s*=\s*(\d+)\b", line) if wifili_seen else None
+        if wm:
+            out[f"wifili.pdev{wm[1]}.{wm[2]}"] = int(wm[3])
         for k, v in re.findall(r"([A-Za-z_][\w./-]*)\s*(?:=|:)\s*(\d+)\b", line):
-            out[sec + k] = int(v)
+            if not (wifili_seen and k.startswith("wifili[")):
+                out[sec + k] = int(v)
         m = re.match(r"^\s*(\S+)\s+linux_tx_packets=(\d+) linux_rx_packets=(\d+)", line)
         if m:
             out[f"host.{m[1]}.tx"], out[f"host.{m[1]}.rx"] = int(m[2]), int(m[3])
@@ -343,10 +353,16 @@ def offload_verdict(before, after):
     Flow ownership needs the specific ECM rule and its byte deltas."""
     b, a = counters(before), counters(after)
     d = {k: a[k] - b[k] for k in a if k in b and a[k] != b[k]}
-    # Only paired payload counters provide a delta. Error/drop counters also
-    # contain "packets" on some firmware versions.
-    keys = {"wifili." + k for k in ("rx_pkts", "tx_pkts", "rx_packets", "tx_packets")}
-    paired = keys & a.keys() & b.keys()
+    # Only complete, paired payload counters provide activity evidence.
+    # Empty/missing WIFILI blocks (common in OFF captures) stay absent, never 0.
+    payload = ("tx_enqueue", "tx_sent_count", "tx_dequeue", "rx_deliverd")
+    keys = {k for k in a.keys() & b.keys() if k.startswith("wifili.pdev") and k.rsplit(".", 1)[-1] in payload}
+    # Older captures use flat aggregate packet labels. Keep their historical
+    # activity classification for compatibility; they still cannot identify a radio.
+    if not keys:
+        keys = {k for k in ("wifili.rx_pkts", "wifili.tx_pkts", "wifili.rx_packets", "wifili.tx_packets")
+                if k in a and k in b}
+    paired = keys
     gauges = [k for k in a.keys() & b.keys() if k.endswith("/accelerated_count")]
     if not paired or not gauges:
         return "INCONCLUSIVE", "COUNTERS-MISSING: matching wifili packet counters and ECM gauges required in both captures", d
@@ -357,6 +373,86 @@ def offload_verdict(before, after):
         return "INCONCLUSIVE", (f"WIFILI-ACTIVITY: wifili packet counters advanced (+{n}); aggregate activity is not "
                                 "flow attribution: check the test flow's ECM rule and byte deltas"), d
     return "INCONCLUSIVE", "NO-WIFILI-ACTIVITY: the paired wifili packet counters did not advance", d
+
+
+def r1_snapshot(text):
+    """Parse an E snapshot without collapsing radio/PDEV counter identities."""
+    meta = dict(re.findall(r"^([a-z][a-z0-9_]*)=(.*)$", text, re.M))
+    sections, section, identity, attachment = {}, "", "", ""
+    for line in text.splitlines():
+        sm = re.match(r"^\[(/[^\]]+)\]$", line)
+        if sm:
+            section = sm[1]
+            identity, attachment = "", ""
+            continue
+        if line.startswith("[ ") and line.endswith("]"):
+            section, identity, attachment = line[2:-1], "", ""
+            continue
+        if not section:
+            continue
+        im = re.match(r"\s*<<\+\s+(INTERNAL|ATTACH\s+\d+|PDEV\s+\d+)(?::|\s+)(.*)", line)
+        if im:
+            kind, detail = im.groups()
+            kind = kind.strip()
+            if kind.startswith("ATTACH") or kind == "INTERNAL":
+                attachment = f"{kind} {detail.strip()}".strip()
+                identity = attachment
+            else:
+                identity = " / ".join(x for x in (attachment, f"{kind} {detail.strip()}".strip()) if x)
+            continue
+        cm = re.match(r"\s*([A-Za-z_][\w.-]*)\s*(?:=|:)\s*(\d+)\b", line)
+        if cm:
+            # Legacy indexed labels are retained as their own PDEV, while v2
+            # block headers supply the stable INTERNAL/ATTACH/PDEV identity.
+            key = f"{section}|{identity}|{cm[1]}" if identity else f"{section}|{cm[1]}"
+            sections[key] = int(cm[2])
+    meta["firmware_build_ids"] = ",".join(sorted(set(re.findall(r"fw_build_id\s+(\S+)", text))))
+    unavailable = {"", "UNAVAILABLE", "OPERATOR-SUPPLIED-MISSING", "UNKNOWN"}
+    meta = {key: value for key, value in meta.items()
+            if value.strip() not in unavailable and not value.strip().startswith("UNAVAILABLE:")}
+    return meta, sections
+
+
+def r1_pair(before, after):
+    """Return a conservative, detailed comparison of a matched capture pair."""
+    bm, b = r1_snapshot(before)
+    am, a = r1_snapshot(after)
+    problems, rows = [], []
+    for key in ("board", "source_revision", "fit_sha256", "firmware_build_ids", "capture_schema_version"):
+        x, y = bm.get(key), am.get(key)
+        if x and y and x != y:
+            label = {"capture_schema_version": "schema", "firmware_build_ids": "firmware/build identity"}.get(key, key)
+            problems.append(f"{label} mismatch")
+        elif not x or not y:
+            label = {"capture_schema_version": "schema", "firmware_build_ids": "firmware/build identity"}.get(key, key)
+            rows.append(f"{label}: UNAVAILABLE (not recorded in both captures)")
+    try:
+        if float(am["uptime_s"]) < float(bm["uptime_s"]):
+            problems.append("uptime decreased; reboot/reset context differs")
+    except (KeyError, ValueError):
+        rows.append("uptime continuity: UNAVAILABLE")
+    if problems:
+        rows.append("counter deltas: WITHHELD because capture identity/uptime checks failed")
+        return "INCONCLUSIVE", "; ".join(problems), rows
+    for key in sorted(set(a) | set(b)):
+        if key not in a or key not in b:
+            rows.append(f"{key}: UNAVAILABLE in {'after' if key not in a else 'before'} capture")
+        else:
+            delta = a[key] - b[key]
+            state = "COUNTER-RESET" if delta < 0 else f"{delta:+d}"
+            rows.append(f"{key}: {b[key]} -> {a[key]} ({state})")
+    verdict = "INCONCLUSIVE"
+    reason = "; ".join(problems) if problems else "aggregate counters do not establish flow ownership"
+    return verdict, reason, rows
+
+
+def cmd_r1telemetry(args):
+    before, after = (Path(p).read_text(errors="replace") for p in args)
+    verdict, why, rows = r1_pair(before, after)
+    print(f"VERDICT: {verdict}: {why}")
+    for row in rows:
+        print("  " + row)
+    return 2
 
 
 def cmd_offload(args):
@@ -654,7 +750,7 @@ def cmd_report(args):
 
 def main(argv):
     cmds = {"uart": (cmd_uart, 1), "qmi": (cmd_qmi, 2), "memory": (cmd_memory, 1), "memtrace": (cmd_memtrace, 1), "memdelta": (cmd_memdelta, 1), "r1compare": (cmd_r1compare, 2), "bench": (cmd_bench, 1),
-            "offload": (cmd_offload, 2), "report": (cmd_report, 1),
+            "offload": (cmd_offload, 2), "r1telemetry": (cmd_r1telemetry, 2), "report": (cmd_report, 1),
             "redact": (lambda a: print(redact(Path(a[0]).read_text(errors="replace")), end="") or 0, 1)}
     if len(argv) >= 2 and argv[1] == "memtrace" and len(argv) == 4:
         return cmd_memtrace(argv[2:])
