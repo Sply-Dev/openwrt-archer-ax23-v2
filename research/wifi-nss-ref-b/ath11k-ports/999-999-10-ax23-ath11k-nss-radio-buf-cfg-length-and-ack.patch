@@ -21,13 +21,15 @@ as PDEV_INIT), and wait for the ACK with the usual timeout. The existing
 caller already warns per range on error and does not fail the radio.
 
 ab->nss.complete is shared by every synchronous wifili message of the
-SoC. A reply that arrives after its 5 s wait timed out would complete
-the next wait (the next range, or START) with its own status. The reply
-now counts only while ab->nss.buf_cfg_pending is set: it is set before
-the send and cleared by the first reply or when the wait ends, so a late
-reply is ignored. A timeout also stops the remaining ranges, bounding
-the attach delay to one 5 s wait per radio. reinit_completion() before
-every send already discards a reply completed before that send.
+SoC, and the reply carries no request id. RADIO_BUF_CFG therefore gets
+its own completion and response (ab->nss.buf_cfg_complete), so its
+reply can never satisfy START, PDEV_INIT or any other wait, even if the
+callback runs while the requester is timing out. A timeout marks the SoC
+buf_cfg_wedged (kept across recovery): no further RADIO_BUF_CFG is sent,
+so a late ACK or NACK has no later request it could answer, and the
+radio keeps the firmware's default buffer counts (fail closed, one 5 s
+wait per radio at most). The reply reaches ath11k with the ab that
+registered the SoC interface; after unregister NSS drops it.
 
 Evidence class: SOURCE VERIFIED against nss_wifili_if.h, TARGET COMPILED;
 whether the firmware ever honoured the 8-byte form is HYPOTHESIS; not
@@ -36,24 +38,29 @@ hardware tested.
 diff --git a/drivers/net/wireless/ath/ath11k/nss.c b/drivers/net/wireless/ath/ath11k/nss.c
 --- a/drivers/net/wireless/ath/ath11k/nss.c
 +++ b/drivers/net/wireless/ath/ath11k/nss.c
-@@ -377,6 +377,16 @@
+@@ -377,6 +377,11 @@
  		ab->nss.response = response;
  		complete(&ab->nss.complete);
  		break;
 +	case NSS_WIFILI_RADIO_BUF_CFG:
-+		/* A reply after its wait timed out must not complete the wait
-+		 * of the next command on this SoC.
-+		 */
-+		if (!READ_ONCE(ab->nss.buf_cfg_pending))
-+			break;
-+		WRITE_ONCE(ab->nss.buf_cfg_pending, false);
-+		ab->nss.response = response;
-+		complete(&ab->nss.complete);
++		/* Its own completion: never satisfies another command's wait. */
++		ab->nss.buf_cfg_response = response;
++		complete(&ab->nss.buf_cfg_complete);
 +		break;
  
  	case NSS_WIFILI_PEER_CREATE_MSG:
  		if (response != NSS_CMN_RESPONSE_EMSG)
-@@ -2787,21 +2797,37 @@
+@@ -2773,6 +2778,9 @@
+ 	nss_tx_status_t status;
+ 	int ret = 0;
+ 
++	if (ar->ab->nss.buf_cfg_wedged)
++		return -ETIMEDOUT;
++
+ 	if (ath11k_nss_256m_enabled(ar->ab))
+ 		buf_sz = min(buf_sz, ATH11K_NSS_256M_TX_DESC_LIMIT);
+ 
+@@ -2787,18 +2795,37 @@
  	buf_cfg->range = range;
  	buf_cfg->buf_cnt = buf_sz;
  
@@ -67,21 +74,25 @@ diff --git a/drivers/net/wireless/ath/ath11k/nss.c b/drivers/net/wireless/ath/at
 +			 sizeof(struct nss_wifili_radio_cfg_msg),
 +			 (nss_wifili_msg_callback_t)ath11k_nss_wifili_event_receive, NULL);
 +
-+	reinit_completion(&ar->ab->nss.complete);
-+	ar->ab->nss.response = ATH11K_NSS_MSG_ACK;
-+	WRITE_ONCE(ar->ab->nss.buf_cfg_pending, true);
++	reinit_completion(&ar->ab->nss.buf_cfg_complete);
++	ar->ab->nss.buf_cfg_response = ATH11K_NSS_MSG_ACK;
  
  	status = nss_wifili_tx_msg(ar->nss.ctx, wlmsg);
  	if (status != NSS_TX_SUCCESS) {
  		ath11k_warn(ar->ab, "nss radio buf cfg send failed %d\n", status);
  		ret = -EINVAL;
-+	} else if (!wait_for_completion_timeout(&ar->ab->nss.complete,
++	} else if (!wait_for_completion_timeout(&ar->ab->nss.buf_cfg_complete,
 +						msecs_to_jiffies(ATH11K_NSS_MSG_TIMEOUT_MS))) {
-+		ath11k_warn(ar->ab, "nss radio buf cfg range %d: no response\n", range);
++		/* The reply may still come and is indistinguishable from the
++		 * reply to a later request: never send another one.
++		 */
++		ar->ab->nss.buf_cfg_wedged = true;
++		ath11k_warn(ar->ab, "nss radio buf cfg range %d: no response; no further radio buf cfg on this SoC\n",
++			    range);
 +		ret = -ETIMEDOUT;
-+	} else if (ar->ab->nss.response != ATH11K_NSS_MSG_ACK) {
++	} else if (ar->ab->nss.buf_cfg_response != ATH11K_NSS_MSG_ACK) {
 +		ath11k_warn(ar->ab, "nss radio buf cfg range %d: firmware response %d\n",
-+			    range, ar->ab->nss.response);
++			    range, ar->ab->nss.buf_cfg_response);
 +		ret = -EINVAL;
  	} else {
  		ath11k_dbg(ar->ab, ATH11K_DBG_NSS,
@@ -90,11 +101,7 @@ diff --git a/drivers/net/wireless/ath/ath11k/nss.c b/drivers/net/wireless/ath/at
  			   range, buf_sz, ar->nss.if_num, ar->nss.ctx);
  	}
  
-+	WRITE_ONCE(ar->ab->nss.buf_cfg_pending, false);
- 	kfree(wlmsg);
- 	return ret;
- }
-@@ -3391,6 +3417,9 @@
+@@ -3391,6 +3418,9 @@
  		if (ret && ath11k_nss_256m_enabled(ab))
  			ath11k_warn(ab, "NSS 256 MiB: TX desc radio limit send failed, range=%d error=%d\n",
  				    i, ret);
@@ -104,15 +111,30 @@ diff --git a/drivers/net/wireless/ath/ath11k/nss.c b/drivers/net/wireless/ath/at
  	}
  
  	return 0;
+@@ -3708,6 +3738,7 @@
+ 
+ 	/* Initialize completion for verifying NSS message response */
+ 	init_completion(&ab->nss.complete);
++	init_completion(&ab->nss.buf_cfg_complete);
+ 
+ 	/* Setup common resources for NSS */
+ 	ret = ath11k_nss_init(ab);
 diff --git a/drivers/net/wireless/ath/ath11k/nss.h b/drivers/net/wireless/ath/ath11k/nss.h
 --- a/drivers/net/wireless/ath/ath11k/nss.h
 +++ b/drivers/net/wireless/ath/ath11k/nss.h
-@@ -237,6 +237,8 @@
+@@ -237,6 +237,15 @@
  	bool debug_mode;
  	/* Completion to nss message response */
  	struct completion complete;
-+	/* a RADIO_BUF_CFG reply is awaited; a late one is ignored */
-+	bool buf_cfg_pending;
++	/* RADIO_BUF_CFG has its own completion and response, so its reply can
++	 * never complete another command's wait. The firmware reply carries no
++	 * request id: after one timeout the SoC sends no further RADIO_BUF_CFG
++	 * (buf_cfg_wedged, kept across recovery), so no later request can be
++	 * answered by the late reply.
++	 */
++	struct completion buf_cfg_complete;
++	int buf_cfg_response;
++	bool buf_cfg_wedged;
  	/* Response to nss messages are stored here on msg callback
  	* used only in contention free messages during init */
  	int response;
