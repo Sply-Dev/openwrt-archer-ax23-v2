@@ -101,7 +101,8 @@ script_include_check() {
 	includes="$(uci -q show firewall 2>/dev/null)" || { say 'could not inspect firewall includes; refusing ECM activation'; return 1; }
 	for section in $(printf '%s\n' "$includes" | sed -n 's/^firewall\.\([^.=]*\)=include$/\1/p'); do
 		type="$(uci -q get "firewall.$section.type" 2>/dev/null)" || type=''
-		[ "$type" != script ] || { say "firewall include $section has type=script and may bypass ECM ownership"; return 1; }
+		# fw4 runs an include without a type as a script.
+		[ "$type" = nftables ] || { say "firewall include $section has type=${type:-script (default)} and may bypass ECM ownership"; return 1; }
 	done
 }
 software_flowoffload_check() {

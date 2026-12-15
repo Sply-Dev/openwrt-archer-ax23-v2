@@ -1,6 +1,6 @@
 --- a/root/sbin/fw4
 +++ b/root/sbin/fw4
-@@ -5,6 +5,7 @@
+@@ -5,6 +5,7 @@ set -o pipefail
  MAIN=/usr/share/firewall4/main.uc
  LOCK=/var/run/fw4.lock
  STATE=/var/run/fw4.state
@@ -8,7 +8,7 @@
  VERBOSE=
  
  [ -e /dev/stdin ] && STDIN=/dev/stdin || STDIN=/proc/self/fd/0
-@@ -16,28 +17,133 @@
+@@ -16,28 +17,166 @@ die() {
  	exit 1
  }
  
@@ -22,10 +22,42 @@
 +	includes="$(uci -q show firewall 2>/dev/null)" || return 1
 +	for section in $(printf '%s\n' "$includes" | sed -n 's/^firewall\.\([^.=]*\)=include$/\1/p'); do
 +		type="$(uci -q get "firewall.$section.type" 2>/dev/null)" || type=''
-+		if [ "$type" = script ]; then
++		# fw4 parse_include(): an include without a type is a script.
++		if [ "$type" != nftables ]; then
 +			NSS_ECM_CONFLICT_REASON='a firewall type=script include can issue unguarded nft changes'
 +			return 1
 +		fi
++	done
++	return 0
++}
++
++# nft expands include "..." when the ruleset is applied, so the files the
++# rendered ruleset includes (/etc/nftables.d, /usr/share/nftables.d and
++# type=nftables includes) are checked too. A nested include, or an include
++# line this parser cannot read exactly, is refused rather than followed.
++nss_ecm_include_conflict() {
++	local ruleset="$1" pattern file
++	if printf '%s\n' "$ruleset" |
++		awk '{ sub(/#.*/, "") }
++		     /^[[:space:]]*include([[:space:]]|$)/ && !/^[[:space:]]*include[[:space:]]+"[^"[:space:]]+"[[:space:]]*;?[[:space:]]*$/ { bad = 1 }
++		     END { exit !bad }'; then
++		NSS_ECM_CONFLICT_REASON='an nft include line could not be verified'
++		return 1
++	fi
++	for pattern in $(printf '%s\n' "$ruleset" | sed -n 's/^[[:space:]]*include[[:space:]][[:space:]]*"\([^"]*\)".*$/\1/p'); do
++		for file in $pattern; do
++			[ -e "$file" ] || continue
++			if [ ! -f "$file" ] || [ ! -r "$file" ]; then
++				NSS_ECM_CONFLICT_REASON="could not read nft include $file"
++				return 1
++			fi
++			if awk '{ sub(/#.*/, "") }
++			     /(^|[[:space:]])(flowtable|include)([[:space:]]|$)/ { found = 1 }
++			     END { exit !found }' "$file"; then
++				NSS_ECM_CONFLICT_REASON="nft include $file defines a flowtable or includes another file"
++				return 1
++			fi
++		done
 +	done
 +	return 0
 +}
@@ -34,6 +66,7 @@
 +	local ruleset="$1" live
 +	NSS_ECM_CONFLICT_REASON='could not verify fw4 flow ownership'
 +	nss_ecm_script_include_check || return 1
++	nss_ecm_include_conflict "$ruleset" || return 1
 +	live="$(nft list flowtables 2>/dev/null)" || return 1
 +	if printf '%s\n%s\n' "$ruleset" "$live" |
 +		awk '/(^|[[:space:]])flowtable[[:space:]]/ { found = 1 }
@@ -120,7 +153,14 @@
  start() {
  	{
  		flock -x 1000
--
++		if [ -e "$NSS_ECM_FLOW_OWNER" ]; then
++			guarded_start_locked "$1"
++		else
++			start_unlocked "$1"
++		fi
++	} 1000>"$LOCK"
++}
+ 
 -		case "$1" in
 -			start)
 -				[ -f $STATE ] && die "The fw4 firewall appears to be already loaded."
@@ -139,14 +179,6 @@
 -		ACTION=includes \
 -			utpl -S $MAIN
 -	} 1000>$LOCK
-+		if [ -e "$NSS_ECM_FLOW_OWNER" ]; then
-+			guarded_start_locked "$1"
-+		else
-+			start_unlocked "$1"
-+		fi
-+	} 1000>"$LOCK"
-+}
-+
 +serialized_restart() {
 +	{
 +		flock -x 1000
@@ -161,7 +193,7 @@
  }
  
  print() {
-@@ -48,29 +154,27 @@
+@@ -48,29 +187,27 @@ print() {
  stop() {
  	{
  		flock -x 1000
@@ -204,7 +236,7 @@
  }
  
  lookup() {
-@@ -105,9 +209,7 @@
+@@ -105,9 +242,7 @@ case "$1" in
  		flush
  	;;
  	restart)

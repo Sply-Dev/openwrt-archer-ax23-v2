@@ -138,9 +138,18 @@ esac
 set -eu
 if [ "$1" = -q ]; then shift; fi
 cmd="$1"; shift
+# NSS_TEST_SCRIPT_INCLUDE=1: one include of type script. NSS_TEST_INCLUDE_TYPE:
+# one anonymous include with that type, or with no type option when "none".
 case "$cmd" in
-  show) if [ "${NSS_TEST_SCRIPT_INCLUDE:-0}" = 1 ]; then printf 'firewall.custom=include\\n'; fi ;;
-  get) if [ "${NSS_TEST_SCRIPT_INCLUDE:-0}" = 1 ] && [ "$1" = firewall.custom.type ]; then printf 'script\\n'; else exit 1; fi ;;
+  show)
+    if [ "${NSS_TEST_SCRIPT_INCLUDE:-0}" = 1 ]; then printf 'firewall.custom=include\\n'; fi
+    if [ -n "${NSS_TEST_INCLUDE_TYPE:-}" ]; then printf 'firewall.@include[0]=include\\nfirewall.@include[0].path=/etc/x\\n'; fi
+    ;;
+  get)
+    if [ "${NSS_TEST_SCRIPT_INCLUDE:-0}" = 1 ] && [ "$1" = firewall.custom.type ]; then printf 'script\\n'
+    elif [ "$1" = 'firewall.@include[0].type' ] && [ -n "${NSS_TEST_INCLUDE_TYPE:-}" ] && [ "$NSS_TEST_INCLUDE_TYPE" != none ]; then printf '%s\\n' "$NSS_TEST_INCLUDE_TYPE"
+    else exit 1; fi
+    ;;
   *) exit 2 ;;
 esac
 """)
@@ -366,6 +375,113 @@ esac
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("type=script", result.stdout + result.stderr)
+        self.assertFalse(self.marker.exists())
+
+
+    # --- include bypasses (Dec 15 review) ---
+    def include_ruleset(self, *paths):
+        return "table inet fw4 {\n" + "".join(f'\tinclude "{p}"\n' for p in paths) + "}\n"
+
+    def nft_dir(self, files):
+        d = self.tmp / "nftables.d"
+        d.mkdir(exist_ok=True)
+        for name, body in files.items():
+            (d / name).write_text(body)
+        return d
+
+    def test_owner_marker_rejects_include_without_type(self):
+        self.marker.write_text("mode=experimental-wifi-nss\n")
+        self.env["NSS_TEST_INCLUDE_TYPE"] = "none"
+        result = self.run_fw4("start")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("type=script include", result.stderr)
+        self.assertFalse(self.apply_log.exists())
+
+    def test_owner_marker_allows_nftables_include_without_flowtable(self):
+        self.marker.write_text("mode=experimental-wifi-nss\n")
+        self.env["NSS_TEST_INCLUDE_TYPE"] = "nftables"
+        d = self.nft_dir({"10-custom.nft": "chain user_pre_input {\n type filter hook input priority -1;\n}\n"})
+        self.rules.write_text(self.include_ruleset(f"{d}/*.nft"))
+        result = self.run_fw4("start")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(self.apply_log.exists())
+
+    def test_owner_marker_blocks_flowtable_in_nftables_d(self):
+        self.marker.write_text("mode=experimental-wifi-nss\n")
+        d = self.nft_dir({"10-custom.nft": "# example\n", "20-ft.nft": "flowtable ft {\n hook ingress priority 0; devices = { lan1 };\n}\n"})
+        self.rules.write_text(self.include_ruleset(f"{d}/*.nft"))
+        result = self.run_fw4("start")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("20-ft.nft defines a flowtable", result.stderr)
+        self.assertFalse(self.apply_log.exists())
+
+    def test_negative_control_included_flowtable_allowed_without_owner_marker(self):
+        d = self.nft_dir({"20-ft.nft": "flowtable ft { hook ingress priority 0; }\n"})
+        self.rules.write_text(self.include_ruleset(f"{d}/*.nft"))
+        result = self.run_fw4("start")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_commented_flowtable_in_include_is_not_a_conflict(self):
+        self.marker.write_text("mode=experimental-wifi-nss\n")
+        d = self.nft_dir({"10-custom.nft": "## no flowtable here\n# flowtable ft { hook ingress priority 0; }\n# include \"/x\"\n"})
+        self.rules.write_text(self.include_ruleset(f"{d}/*.nft"))
+        result = self.run_fw4("start")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_owner_marker_blocks_nested_include(self):
+        self.marker.write_text("mode=experimental-wifi-nss\n")
+        d = self.nft_dir({"10-nest.nft": 'include "/tmp/elsewhere/*.nft"\n'})
+        self.rules.write_text(self.include_ruleset(f"{d}/*.nft"))
+        result = self.run_fw4("start")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("includes another file", result.stderr)
+
+    def test_owner_marker_blocks_unverifiable_include_line(self):
+        self.marker.write_text("mode=experimental-wifi-nss\n")
+        for line in ('include "/etc/my dir/*.nft"', "include /etc/x.nft", 'include "/a.nft" ; include "/b.nft"'):
+            self.rules.write_text("table inet fw4 {\n\t" + line + "\n}\n")
+            result = self.run_fw4("start")
+            self.assertNotEqual(result.returncode, 0, line)
+            self.assertIn("could not be verified", result.stderr, line)
+        self.assertFalse(self.apply_log.exists())
+
+    def test_reload_refused_by_included_flowtable_keeps_state(self):
+        self.marker.write_text("mode=experimental-wifi-nss\n")
+        self.state.write_text("previous-state\n")
+        d = self.nft_dir({"20-ft.nft": "flowtable ft { hook ingress priority 0; }\n"})
+        self.rules.write_text(self.include_ruleset(f"{d}/*.nft"))
+        result = self.run_fw4("reload")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.state.read_text(), "previous-state\n")
+        self.assertFalse(self.apply_log.exists())
+
+    def test_flow_arm_refuses_include_without_type(self):
+        repo_run = self.root / "usr/sbin/nss-wifi-experiment"
+        repo_run.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(EXPERIMENT, repo_run)
+        (self.root / "lib/nss").mkdir(parents=True, exist_ok=True)
+        (self.root / "lib/nss/functions.sh").write_text("nss_fw_version() { echo NSS.FW.12.2-156-MP.R; }\n")
+        (self.root / "sbin/fw4").write_text(
+            "NSS_ECM_FLOW_OWNER=/run/nss-ecm-flow-owner\nguarded_start_locked() {\nserialized_restart() {\n"
+        )
+        uci = self.bin / "uci"
+        uci.write_text("""#!/bin/sh
+set -eu
+[ "$1" = -q ] && shift
+cmd="$1"; shift
+case "$cmd" in
+  get) case "$1" in firewall.@defaults*) printf '0\\n' ;; *) exit 1 ;; esac ;;
+  show) printf 'firewall.@include[0]=include\\nfirewall.@include[0].path=/etc/firewall.custom\\n' ;;
+  *) exit 2 ;;
+esac
+""")
+        uci.chmod(0o755)
+        result = subprocess.run(
+            ["sh", str(repo_run), "flow-arm"], env={**self.env, "NSS_WIFI_ROOT": str(self.root)},
+            text=True, capture_output=True, timeout=5,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("script (default)", result.stdout + result.stderr)
         self.assertFalse(self.marker.exists())
 
 
