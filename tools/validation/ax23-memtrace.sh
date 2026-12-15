@@ -3,7 +3,7 @@
 # AX21/AX23 memory time series for the load/recovery procedure. READ-ONLY.
 #
 #   sh ax23-memtrace.sh sample INTERVAL COUNT [MARKFILE]   CSV time series on stdout
-#   sh ax23-memtrace.sh detail [LABEL]                     slab top 15, zone pcp, NSS pool, sockets
+#   sh ax23-memtrace.sh detail [LABEL]                     memory, complete NSS/ath11k stats, sockets
 #
 # Each row carries the phase named in MARKFILE (default /tmp/ax23-mem.phase,
 # written by the operator: idle0, burst1, idle1, ...); the tool only reads it.
@@ -28,6 +28,7 @@ usage() { sed -n '4,6p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 klog() { if [ -n "$ROOT" ]; then cat "$(p /dmesg.txt)" 2>/dev/null; else dmesg 2>/dev/null; fi; }
 DRV=/sys/kernel/debug/qca-nss-drv/stats
 PAGE_KB=${AX23_PAGE_KB:-4}
+CAPTURE_SCHEMA_VERSION=2
 FIELDS="MemTotal MemFree MemAvailable Buffers Cached Shmem AnonPages Slab SReclaimable SUnreclaim KernelStack PageTables VmallocUsed Percpu"
 HDR="uptime_s,phase,$(echo $FIELDS | tr ' ' ','),untracked_kB,nss_skb_count,nss_pool_kB,nss_nbuf_alloc_errors,conntrack,ecm_conns,pcp_pages,free_o0_3,free_o4_7,free_o8_up,skbuff_head_objs,tcp_mem_pages,ath11k_in_flight,net_rx_cpu0,net_rx_cpu1,cpu0_busy,cpu0_total,cpu1_busy,cpu1_total"
 
@@ -44,7 +45,8 @@ meminfo_row() {
 }
 stat_val() { awk -v k="$2" '$2 == "=" && ($1 == k || $1 ~ ("_" k "$")) { print $3; exit }' "$(p "$DRV/$1")" 2>/dev/null; }
 buddy() { # free kB by order class, all zones
-	awk -v pk="$PAGE_KB" '$1 == "Node" { for (i = 5; i <= NF; i++) { o = i - 5; kb = $i * pk * 2 ^ o
+	awk -v pk="$PAGE_KB" '$1 == "Node" { for (i = 5; i <= NF; i++) { o = i - 5; kb = $i * pk
+		for (j = 0; j < o; j++) kb *= 2
 		if (o <= 3) a += kb; else if (o <= 7) b += kb; else c += kb } }
 		END { printf "%d,%d,%d", a, b, c }' "$(p /proc/buddyinfo)" 2>/dev/null || printf ',,'
 }
@@ -80,25 +82,39 @@ sample() {
 }
 
 detail() {
-	echo "### memtrace detail label=${1:-none} uptime_s=$(cut -d' ' -f1 "$(p /proc/uptime)" 2>/dev/null)"
-	echo "### meminfo"; rd /proc/meminfo | head -40
+	echo "### memtrace detail capture_schema_version=$CAPTURE_SCHEMA_VERSION label=${1:-none} capture_started_utc=$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo UNAVAILABLE) uptime_s=$(cut -d' ' -f1 "$(p /proc/uptime)" 2>/dev/null)"
+	echo "### meminfo"; rd /proc/meminfo || echo "UNAVAILABLE: /proc/meminfo"
 	echo "### buddyinfo"; rd /proc/buddyinfo
-	echo "### pagetypeinfo (free blocks by migrate type)"; sed -n '1,30p' "$(p /proc/pagetypeinfo)" 2>/dev/null
-	echo "### zoneinfo pcp"; grep -E '^Node|^ +cpu:|^ +count:|^ +high:|^ +batch:|nr_free_pages|^ +(min|low|high) ' "$(p /proc/zoneinfo)" 2>/dev/null | head -40
+	echo "### pagetypeinfo (complete free blocks by migrate type)"; rd /proc/pagetypeinfo || echo "UNAVAILABLE: /proc/pagetypeinfo"
+	echo "### zoneinfo pcp and watermarks (all matching fields)"; grep -E '^Node|^ +cpu:|^ +count:|^ +high:|^ +batch:|nr_free_pages|^ +(min|low|high) ' "$(p /proc/zoneinfo)" 2>/dev/null || echo "UNAVAILABLE: /proc/zoneinfo"
 	echo "### slab top 15 by size (name active_objs num_objs objsize -> kB)"
 	awk 'NR > 2 { printf "%s %s %s %s %d\n", $1, $2, $3, $4, $3 * $4 / 1024 }' "$(p /proc/slabinfo)" 2>/dev/null | sort -k5 -n -r | head -15
-	echo "### NSS driver pool (drv) and firmware buffers (n2h)"
-	grep -E 'nss_skb_count|buffers_empty|nbuf_alloc_errors|paged_buf_alloc_errors|buffers_reuse' "$(p $DRV/drv)" 2>/dev/null | head -12
-	grep -E 'pbuf_|payload_' "$(p $DRV/n2h)" 2>/dev/null | head -16
+	echo "### NSS driver statistics (complete raw files)"
+	for f in drv n2h; do
+		if [ -r "$(p "$DRV/$f")" ]; then echo "[$DRV/$f]"; cat "$(p "$DRV/$f")" 2>/dev/null || echo "UNAVAILABLE: read failed: $DRV/$f"
+		else echo "UNAVAILABLE: $DRV/$f"; fi
+	done
 	for f in n2h_empty_pool_buf_core0 n2h_low_water_core0 n2h_high_water_core0 n2h_wifi_pool_buf extra_pbuf_core0; do
-		printf '%s=%s\n' "$f" "$(rd /proc/sys/dev/nss/n2hcfg/$f)"
+		v=$(rd "/proc/sys/dev/nss/n2hcfg/$f"); [ -n "$v" ] || v=UNAVAILABLE
+		printf '%s=%s\n' "$f" "$v"
 	done
 	echo "### conntrack / ECM"
 	printf 'nf_conntrack_count=%s nf_conntrack_max=%s ecm_connections=%s\n' "$(rd /proc/sys/net/netfilter/nf_conntrack_count)" \
 		"$(rd /proc/sys/net/netfilter/nf_conntrack_max)" "$(rd /sys/kernel/debug/ecm/ecm_db/connection_count | head -1)"
 	echo "### sockets"; rd /proc/net/sockstat
-	echo "### ath11k TX resources"; cat "$(p /sys/kernel/debug/ath11k)"/*/tx_resource_stats 2>/dev/null | head -12
+	echo "### ath11k SoC datapath and TX resources (complete raw files)"
+	seen=0
+	for d in "$(p /sys/kernel/debug/ath11k)"/*; do
+		[ -d "$d" ] || continue
+		seen=1
+		for f in soc_dp_stats tx_resource_stats; do
+			if [ -r "$d/$f" ]; then echo "[$d/$f]"; cat "$d/$f" 2>/dev/null || echo "UNAVAILABLE: read failed: $d/$f"
+			else echo "UNAVAILABLE: $d/$f"; fi
+		done
+	done
+	[ "$seen" = 1 ] || echo "UNAVAILABLE: ath11k debugfs device directories"
 	echo "### softnet_stat (processed dropped time_squeeze, hex, per CPU)"; awk '{ print $1, $2, $3 }' "$(p /proc/net/softnet_stat)" 2>/dev/null
+	echo "### capture_finished_utc=$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo UNAVAILABLE)"
 	return 0
 }
 

@@ -40,6 +40,35 @@ fail() { echo "FAIL: $*"; FAILS=$((FAILS + 1)); }
 unknown() { echo "UNKNOWN: $*"; UNKNOWNS=$((UNKNOWNS + 1)); }
 sec() { echo; echo "### $*"; }
 kv() { printf '%s=%s\n' "$1" "$2"; }
+dump_file() {
+	local rel=$1 label=${2:-$1} src
+	src=$(p "$rel")
+	if [ -r "$src" ]; then
+		echo "[$label]"
+		cat "$src" 2>/dev/null || echo "UNAVAILABLE: read failed: $label"
+	else
+		echo "UNAVAILABLE: $label"
+	fi
+}
+dump_ethtool_stats() {
+	local dev=$1 out rc
+	if [ -n "$ROOT" ]; then
+		dump_file "/ethtool/$dev.txt" "ethtool -S $dev"
+		return
+	fi
+	if ! command -v ethtool >/dev/null 2>&1; then
+		echo "UNAVAILABLE: ethtool command (ethtool -S $dev)"
+		return
+	fi
+	if out=$(ethtool -S "$dev" 2>&1); then
+		echo "[ethtool -S $dev]"
+		printf '%s\n' "$out"
+	else
+		rc=$?
+		echo "UNAVAILABLE: ethtool -S $dev (exit $rc)"
+		[ -n "$out" ] && printf '%s\n' "$out"
+	fi
+}
 # kernel log source: live dmesg, or a fixture file under the fixture root
 klog() { if [ -n "$ROOT" ]; then cat "$(p /dmesg.txt)" 2>/dev/null; else dmesg 2>/dev/null; fi; }
 cfg() {
@@ -64,7 +93,8 @@ result() {
 evidence() {
 	local f z t
 	sec "evidence identity"
-	kv utc "$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo unknown)"
+	kv capture_schema_version 2
+	kv capture_started_utc "$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo UNAVAILABLE)"
 	kv label "${LABEL:-none}"
 	kv board "$(rd /tmp/sysinfo/board_name || echo UNAVAILABLE)"
 	kv model "$(rd /tmp/sysinfo/model || echo UNAVAILABLE)"
@@ -76,10 +106,14 @@ evidence() {
 	kv rootfs "$(awk '$2=="/"{t=$3} END{print t}' "$(p /proc/mounts)" 2>/dev/null)"
 	kv uptime_s "$(cut -d' ' -f1 "$(p /proc/uptime)" 2>/dev/null)"
 	sec "firmware versions (kernel log)"
-	klog | grep -E 'firmware NSS\.FW|fw_build_id|Booting fw image' | sed 's/^\[[^]]*\] //' | sort -u | head -6
+	klog | grep -E 'firmware NSS\.FW|fw_build_id|Booting fw image' | sed 's/^\[[^]]*\] //' | sort -u || true
 	sec "module parameters"
 	for f in nss_offload debug_mask frame_mode; do kv "ath11k.$f" "$(param $f || echo UNAVAILABLE)"; done
-	for f in extra_pbuf_core0 n2h_high_water_core0 n2h_wifi_pool_buf; do kv "n2hcfg.$f" "$(rd /proc/sys/dev/nss/n2hcfg/$f || echo UNAVAILABLE)"; done
+	for f in n2h_empty_pool_buf_core0 n2h_low_water_core0 n2h_high_water_core0 n2h_wifi_pool_buf extra_pbuf_core0; do
+		t=$(rd "/proc/sys/dev/nss/n2hcfg/$f")
+		[ -n "$t" ] || t=UNAVAILABLE
+		kv "n2hcfg.$f" "$t"
+	done
 	kv modules "$(awk '$1 ~ /^(ath11k|ath11k_ahb|ath11k_pci|qca_nss_drv|qca_dwmac_nss|qca_dsa_nss|qca_nss_vlan|ecm|qca_nss_pbuf)$/ {printf "%s ", $1}' "$(p /proc/modules)" 2>/dev/null)"
 	sec "MTD and UBI"
 	for f in "$(p /sys/class/mtd)"/mtd[0-9]*; do
@@ -105,7 +139,7 @@ evidence() {
 	sec "cpu, softirq, irq"
 	grep -E '^cpu[0-9]* ' "$(p /proc/stat)" 2>/dev/null || echo "UNAVAILABLE: /proc/stat"
 	grep -E '^ *(NET_RX|NET_TX|TASKLET|TIMER|RCU):' "$(p /proc/softirqs)" 2>/dev/null || echo "UNAVAILABLE: /proc/softirqs"
-	grep -Ei 'ath11k|wcss|q6|nss|ce[0-9]|eth0|dp[0-9]|wbm|reo|tcl' "$(p /proc/interrupts)" 2>/dev/null | head -60 || true
+	grep -Ei 'ath11k|wcss|q6|nss|ce[0-9]|eth0|dp[0-9]|wbm|reo|tcl' "$(p /proc/interrupts)" 2>/dev/null || echo "UNAVAILABLE: relevant /proc/interrupts rows"
 	sec "thermal"
 	z=0
 	for f in "$(p /sys/class/thermal)"/thermal_zone*; do
@@ -113,18 +147,23 @@ evidence() {
 		kv "${f##*/}" "$(cat "$f/type" 2>/dev/null):$(cat "$f/temp" 2>/dev/null)"
 	done
 	[ $z = 1 ] || echo "UNAVAILABLE: thermal zones"
-	sec "NSS / ECM"
-	if [ -x "$(p /usr/sbin/nss-status)" ]; then "$(p /usr/sbin/nss-status)" 2>&1 | head -60
-	elif [ -z "$ROOT" ] && command -v nss-status >/dev/null 2>&1; then nss-status 2>&1 | head -60
+	sec "NSS / ECM status (complete output)"
+	if [ -x "$(p /usr/sbin/nss-status)" ]; then
+		"$(p /usr/sbin/nss-status)" 2>&1 || echo "UNAVAILABLE: nss-status exited unsuccessfully"
+	elif [ -z "$ROOT" ] && command -v nss-status >/dev/null 2>&1; then
+		nss-status 2>&1 || echo "UNAVAILABLE: nss-status exited unsuccessfully"
 	else echo "UNAVAILABLE: nss-status"; fi
 	for f in /sys/kernel/debug/qca-dwmac-nss/status /sys/kernel/debug/ecm/ecm_nss_ipv4/accelerated_count \
 		/sys/kernel/debug/ecm/ecm_nss_ipv6/accelerated_count /sys/kernel/debug/ecm/ecm_db/connection_count; do
-		[ -r "$(p $f)" ] && { echo "[$f]"; head -12 "$(p $f)"; } || echo "UNAVAILABLE: $f"
+		dump_file "$f"
 	done
-	for f in wifili n2h ipv4 ipv6; do
-		t=/sys/kernel/debug/qca-nss-drv/stats/$f
-		[ -r "$(p $t)" ] && { echo "[$t]"; grep -Ei 'rx_pkts|tx_pkts|packets|exception|drop|fail|pbuf|queue_full|vdev|radio' "$(p $t)" | head -40; } || echo "UNAVAILABLE: $t"
+	# Preserve full driver output. It contains SoC/PDEV identities and counters
+	# not safely enumerable by a narrow grep; never cap before the attached-radio block.
+	for f in drv n2h ipv4 ipv6 wifili; do
+		dump_file "/sys/kernel/debug/qca-nss-drv/stats/$f"
 	done
+	sec "read-only Ethernet and switch MIB statistics"
+	for f in eth0 wan lan1; do dump_ethtool_stats "$f"; done
 	sec "flowtables and routing"
 	if [ -n "$ROOT" ]; then cat "$(p /nft-flowtables.txt)" 2>/dev/null || echo "UNAVAILABLE: nft"
 	elif command -v nft >/dev/null 2>&1; then echo "flowtables=$(nft list flowtables 2>/dev/null | grep -c '^[[:space:]]*flowtable ')"
@@ -134,20 +173,25 @@ evidence() {
 		bridge vlan show 2>/dev/null | head -30
 		ip -br link 2>/dev/null | head -30
 	fi
-	sec "ath11k TX resources and recovery"
-	t=0
-	for f in "$(p /sys/kernel/debug/ath11k)"/*/tx_resource_stats; do
-		[ -r "$f" ] || continue; t=1; echo "[$f]"; head -30 "$f"
+	sec "ath11k SoC datapath, TX resources and recovery"
+	z=0
+	for f in "$(p /sys/kernel/debug/ath11k)"/*; do
+		[ -d "$f" ] || continue
+		z=1
+		t=$(basename "$f")
+		dump_file "/sys/kernel/debug/ath11k/$t/soc_dp_stats"
+		dump_file "/sys/kernel/debug/ath11k/$t/tx_resource_stats"
 	done
-	[ $t = 1 ] || echo "UNAVAILABLE: ath11k tx_resource_stats"
+	[ "$z" = 1 ] || echo "UNAVAILABLE: ath11k debugfs device directories"
 	for f in "$(p /sys/class/remoteproc)"/remoteproc*; do
 		[ -r "$f/state" ] && kv "${f##*/}" "$(cat "$f/name" 2>/dev/null) $(cat "$f/state")"
 	done
 	kv fw_recovery_events "$(klog | grep -Eic 'firmware crashed|crash dump|start recovery|recovery started|q6v5.*fatal|wdog bite|watchdog bite' || true)"
 	kv completion_errors "$(klog | grep -Eic 'tx_compl.*err|completion.*(err|fail)|wbm.*err|dropped tx compl' || true)"
 	kv alloc_failures "$(klog | grep -Eic 'page allocation failure|out of memory|oom-kill|failed to allocate' || true)"
-	sec "kernel log excerpt (filtered, last 60)"
-	klog | grep -Ei 'ath11k|qmi|remoteproc|q6|wcss|nss|ecm|dsa|rtl83|wifili|warn|error|fail|oops|bug:|panic|watchdog|oom' | tail -60
+	sec "kernel log excerpt (all matching lines)"
+	klog | grep -Ei 'ath11k|qmi|remoteproc|q6|wcss|nss|ecm|dsa|rtl83|wifili|warn|error|fail|oops|bug:|panic|watchdog|oom' || echo "UNAVAILABLE: matching kernel log lines"
+	kv capture_finished_utc "$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo UNAVAILABLE)"
 }
 
 # ------------------------------------------------------------------- gates
@@ -255,7 +299,7 @@ profile() {
 	   echo "NOTE: E is a snapshot for one side of a matched OFF/ON pair; ax23_report.py offload compares two snapshots" ;;
 	F) mtd_readonly_all; no_alloc_fail
 	   kv switch_variant "$(klog | sed -n 's/.*found an \(RTL[0-9A-Za-z-]*\) switch.*/\1/p' | head -1)"
-	   klog | grep -Ei 'qcom_scm|qseecom|qsee|scm_call|-95|remoteproc|q6v5|wcss|rtl8365mb|DSA:|watchdog|reset|reboot|panic|procd: - ' | head -80
+	   klog | grep -Ei 'qcom_scm|qseecom|qsee|scm_call|-95|remoteproc|q6v5|wcss|rtl8365mb|DSA:|watchdog|reset|reboot|panic|procd: - ' || echo "UNAVAILABLE: family-C boot markers"
 	   echo "NOTE: family-C needs the full UART capture from U-Boot onward; this snapshot cannot see a reset that already happened" ;;
 	G) case "$(awk '$2=="/"{t=$3} END{print t}' "$(p /proc/mounts)" 2>/dev/null)" in rootfs|tmpfs|ramfs) fail "profile G is for an installed image; this is a RAM boot" ;; *) pass "installed root filesystem" ;; esac
 	   two_radios; radio_verdict; no_alloc_fail; m2_floor ;;

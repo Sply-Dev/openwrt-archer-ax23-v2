@@ -52,11 +52,18 @@ def tree(root, mem=POST, skb=3640, mark="burst-1 x!", dmesg=""):
     w("proc/softirqs", "                    CPU0       CPU1\n      NET_RX:     990420      28382\n")
     w("proc/stat", "cpu  10 0 10 100 0 0 0 0 0 0\ncpu0 70 0 20 100 5 3 2 0 0 0\ncpu1 10 0 5 300 0 0 0 0 0 0\n")
     w("proc/sys/net/netfilter/nf_conntrack_count", "37\n")
+    for name, value in (("n2h_empty_pool_buf_core0", 192), ("n2h_low_water_core0", 32),
+                        ("n2h_high_water_core0", 128), ("n2h_wifi_pool_buf", 0), ("extra_pbuf_core0", 802816)):
+        w(f"proc/sys/dev/nss/n2hcfg/{name}", f"{value}\n")
     w("sys/kernel/debug/ecm/ecm_db/connection_count", "12\n")
     w("sys/kernel/debug/qca-nss-drv/stats/drv", f"nbuf_alloc_errors = 0 error\nnss_skb_count = {skb} special\n"
                                                 "tx_buffers_empty = 400000 special\n")
+    w("sys/kernel/debug/qca-nss-drv/stats/n2h", "".join(f"n2h_pbuf_ocm_stat_{i} = {i}\n" for i in range(24))
+       + "n2h_pbuf_ocm_alloc_fail_payload = 7\nn2h_pbuf_def_alloc_fail_payload = 2\n")
     w("sys/kernel/debug/ath11k/ipq5018_2/tx_resource_stats", "host_tx=active nss=0 in_flight=3 cap=8192\n")
+    w("sys/kernel/debug/ath11k/ipq5018_2/soc_dp_stats", "tcl_ring_full=1\nwbm_release=2\nreo_error=3\n")
     w("sys/kernel/debug/ath11k/qcn6122_1/tx_resource_stats", "host_tx=active nss=0 in_flight=0 cap=8192\n")
+    w("sys/kernel/debug/ath11k/qcn6122_1/soc_dp_stats", "tcl_ring_full=4\nwbm_release=5\nreo_error=6\n")
     w("dmesg.txt", dmesg)
     w("mark", mark)
     return root
@@ -147,10 +154,32 @@ class Sampler(unittest.TestCase):
             root = tree(Path(td))
             r = run(shells()[0], root, "detail", "post")
             self.assertEqual(r.returncode, 0)
+            self.assertIn("capture_schema_version=2", r.stdout)
+            self.assertRegex(r.stdout, r"capture_started_utc=\d{4}-\d\d-\d\dT")
+            self.assertIn("capture_finished_utc=", r.stdout)
             self.assertIn("nss_skb_count = 3640", r.stdout)
+            self.assertIn("n2h_pbuf_ocm_alloc_fail_payload = 7", r.stdout)
+            self.assertIn("n2h_pbuf_def_alloc_fail_payload = 2", r.stdout)
+            self.assertIn("n2h_pbuf_ocm_stat_23 = 23", r.stdout)
+            self.assertIn("[", r.stdout)
+            self.assertIn("/ipq5018_2/soc_dp_stats", r.stdout)
+            self.assertIn("/qcn6122_1/soc_dp_stats", r.stdout)
+            self.assertIn("/qcn6122_1/tx_resource_stats", r.stdout)
+            self.assertIn("extra_pbuf_core0=802816", r.stdout)
             self.assertRegex(r.stdout, r"(?m)^kmalloc-4k 400 416 4096 1664$")
             for a in ([], ["sample"], ["sample", "0", "1"], ["sample", "1", "x"], ["detail", "bad label"], ["nope"]):
                 self.assertEqual(run(shells()[0], root, *a).returncode, 64, a)
+
+    def test_detail_marks_missing_raw_telemetry_unavailable(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = tree(Path(td))
+            shutil.rmtree(root / "sys/kernel/debug/qca-nss-drv/stats")
+            shutil.rmtree(root / "sys/kernel/debug/ath11k")
+            result = run(shells()[0], root, "detail")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("UNAVAILABLE: /sys/kernel/debug/qca-nss-drv/stats/drv", result.stdout)
+            self.assertIn("UNAVAILABLE: /sys/kernel/debug/qca-nss-drv/stats/n2h", result.stdout)
+            self.assertIn("UNAVAILABLE: ath11k debugfs device directories", result.stdout)
 
     def test_static_read_only(self):
         body = "\n".join(l for l in TRACE.read_text().splitlines() if not l.lstrip().startswith("#"))

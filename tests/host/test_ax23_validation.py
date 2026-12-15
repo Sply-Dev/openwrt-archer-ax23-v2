@@ -70,6 +70,61 @@ def tree(root, *, rootfs="tmpfs", phys=2, nss=0, mask=96, wifi_offload=0, writab
     return root
 
 
+def telemetry_tree(root):
+    """Faithful synthetic NSS layout with the busy IPQ5018 SoC before QCN6122."""
+    tree(root)
+    def put(rel, text, executable=False):
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        if executable:
+            path.chmod(0o755)
+    # One internal WBM line plus 3 internal PDEVs x 13 matching lines reproduce
+    # the reported old grep|head -40 failure: QCN6122 starts after the cutoff.
+    records = [
+        "rx_wds_srcport_exception", "rx_wds_srcport_exception_fail", "rx_deliver_drops",
+        "rx_intra_bss_ucast_fail", "rx_intra_bss_mcast_fail", "rx_sg_rcv_fail",
+        "tx_enqueue_drop", "tx_hw_enqueue_fail", "tx_desc_alloc_fail",
+        "tx_desc_queuelimit_drop", "ext_tx_desc_alloc_fail", "rx_desc_alloc_fail",
+    ]
+    blocks = ["<<+ INTERNAL: IPQ5018", "<<+ ATTACH 0: IPQ5018", "wbm_ie_local_alloc_fail = 1"]
+    for pdev in range(3):
+        blocks.append(f"<<+ PDEV {pdev} radio=IPQ5018-{pdev}")
+        blocks.extend(f"{name} = {pdev + 10}" for name in records)
+        blocks.extend(["tx_enqueue = 100", "tx_sent_count = 99", "tcl_ring_full = 0",
+                       "tcl_no_hw_desc = 0", "tx_desc_in_use = 4", "tx_desc_no_pb = 0",
+                       "rxdma_hw_desc_unavailable = 0", "tx_desc_free_reaped = 99", "reo_error = 0"])
+    blocks += ["<<+ ATTACH 1: QCN6122", "<<+ PDEV 0 radio=QCN6122-0"]
+    blocks.extend([
+        "tx_enqueue = 501", "tx_sent_count = 502", "tx_enqueue_drop = 3",
+        "tx_hw_enqueue_fail = 4", "rx_wds_srcport_exception = 5",
+        "rx_wds_srcport_exception_fail = 6", "rx_deliver_drops = 7",
+        "tcl_ring_full = 12", "tcl_no_hw_desc = 13", "tx_desc_in_use = 14",
+        "tx_desc_no_pb = 15", "rxdma_hw_desc_unavailable = 16",
+        "tx_desc_free_reaped = 17", "reo_error = 18", "wbm_src_dma = 19",
+    ])
+    put("sys/kernel/debug/qca-nss-drv/stats/wifili", "\n".join(blocks) + "\n")
+    put("sys/kernel/debug/qca-nss-drv/stats/drv", "nss_skb_count = 300\nnbuf_alloc_errors = 2\n")
+    put("sys/kernel/debug/qca-nss-drv/stats/n2h", "n2h_rx_pkts = 41\nn2h_tx_byts = 4200\n"
+        "n2h_queue_drops = 3\nn2h_pbuf_ocm_total_count = 32\nn2h_pbuf_ocm_free_count = 12\n"
+        "n2h_pbuf_ocm_alloc_fail_payload = 4\nn2h_pbuf_def_total_count = 64\n"
+        "n2h_pbuf_def_free_count = 33\nn2h_pbuf_def_alloc_fail_payload = 0\n")
+    for name, value in (("n2h_empty_pool_buf_core0", 192), ("n2h_low_water_core0", 32),
+                        ("n2h_high_water_core0", 128), ("n2h_wifi_pool_buf", 0), ("extra_pbuf_core0", 802816)):
+        put(f"proc/sys/dev/nss/n2hcfg/{name}", f"{value}\n")
+    put("sys/kernel/debug/ath11k/ipq5018_2/soc_dp_stats", "tcl_ring_full = 2\nwbm_release = 3\nreo_error = 0\n")
+    put("sys/kernel/debug/ath11k/ipq5018_2/tx_resource_stats", "pending=12 capacity=4094\n")
+    put("sys/kernel/debug/ath11k/qcn6122_1/soc_dp_stats", "tcl_ring_full = 4\nwbm_release = 5\nreo_error = 1\n")
+    put("sys/kernel/debug/ath11k/qcn6122_1/tx_resource_stats", "pending=14 capacity=4094\n")
+    for dev in ("eth0", "wan", "lan1"):
+        put(f"ethtool/{dev}.txt", "NIC statistics:\nmmc_rx_pause_frames: 12\n"
+            "dot3OutPauseFrames: 13\nifOutMulticastPkts: 14\nifOutOctets: 1500\n"
+            "s00_p06_dot3OutPauseFrames: 15\n")
+    put("nss-status.txt", "NSS status line\n" * 80 + "SoC/PDEV summary at end\n")
+    put("usr/sbin/nss-status", '#!/bin/sh\ncat "$AX23_STAGE_ROOT/nss-status.txt"\n', executable=True)
+    return root
+
+
 def run(sh, root, *args):
     env = dict(os.environ, AX23_STAGE_ROOT=str(root), AX23_TOOLS=str(REPO / "tools/ramtest"), TMPDIR=str(root))
     return subprocess.run(sh + [str(VALIDATE), *args], capture_output=True, text=True, env=env, timeout=60)
@@ -89,7 +144,10 @@ class ValidateShell(unittest.TestCase):
         self.case(0, "B", "run3", contains=("PASS: per-radio ath11k load verdict", "PROFILE RESULT: PASS", "MemAvailable"))
 
     def test_missing_interfaces_reported_not_fabricated(self):
-        self.case(0, "B", contains=("UNAVAILABLE: thermal zones", "UNAVAILABLE: nss-status", "fit_sha256=OPERATOR-SUPPLIED-MISSING"), thermal=False)
+        self.case(0, "B", contains=("UNAVAILABLE: thermal zones", "UNAVAILABLE: nss-status",
+                                     "UNAVAILABLE: /sys/kernel/debug/qca-nss-drv/stats/wifili",
+                                     "UNAVAILABLE: ethtool -S eth0",
+                                     "fit_sha256=OPERATOR-SUPPLIED-MISSING"), thermal=False)
 
     def test_neg_debug_mask_bit0(self):
         self.case(1, "B", contains=("bit 0x01",), mask=97)
@@ -143,6 +201,45 @@ class ValidateShell(unittest.TestCase):
         for value in (800000, 802817, 819200):
             self.case(1, "D", nss=1, wifi_offload=1, mask=0, extra=value,
                       contains=("expected 802816", "PROFILE RESULT: FAIL"))
+
+    def test_e_full_telemetry_preserves_both_soc_blocks_and_counters(self):
+        for sh in shells():
+            with tempfile.TemporaryDirectory() as td:
+                root = telemetry_tree(Path(td))
+                result = run(sh, root, "E", "telemetry-fixture")
+                msg = f"{sh}\n{result.stdout[-7000:]}{result.stderr}"
+                self.assertEqual(result.returncode, 0, msg)
+                for marker in (
+                    "capture_schema_version=2", "capture_started_utc=", "capture_finished_utc=",
+                    "<<+ INTERNAL: IPQ5018", "<<+ PDEV 0 radio=IPQ5018-0",
+                    "<<+ PDEV 2 radio=IPQ5018-2", "<<+ ATTACH 1: QCN6122",
+                    "<<+ PDEV 0 radio=QCN6122-0", "rxdma_hw_desc_unavailable = 16",
+                    "tx_desc_no_pb = 15", "tx_desc_in_use = 14", "tcl_ring_full = 12",
+                    "tcl_no_hw_desc = 13", "tx_desc_free_reaped = 17", "reo_error = 18",
+                    "wbm_src_dma = 19", "tx_sent_count = 502", "n2h_pbuf_ocm_alloc_fail_payload = 4",
+                    "n2h_pbuf_def_alloc_fail_payload = 0", "s00_p06_dot3OutPauseFrames: 15",
+                    "[ethtool -S eth0]", "[ethtool -S wan]", "[ethtool -S lan1]",
+                    "[", "soc_dp_stats", "tx_resource_stats", "SoC/PDEV summary at end",
+                ):
+                    self.assertIn(marker, result.stdout, msg)
+
+    def test_negative_control_old_40_line_filter_loses_qcn6122(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = telemetry_tree(Path(td))
+            stats = root / "sys/kernel/debug/qca-nss-drv/stats/wifili"
+            raw = stats.read_text()
+            old_output = [line for line in raw.splitlines()
+                          if re.search(r"rx_pkts|tx_pkts|packets|exception|drop|fail|pbuf|queue_full|vdev|radio", line, re.I)][:40]
+            self.assertTrue(any("IPQ5018" in line for line in old_output))
+            self.assertFalse(any("QCN6122" in line for line in old_output), "negative control must reproduce the old truncation")
+            stats.write_text("\n".join(old_output) + "\n")
+            result = run(shells()[0], root, "E", "truncated-negative-control")
+            self.assertEqual(result.returncode, 0, result.stdout[-3000:])
+            self.assertNotIn("<<+ ATTACH 1: QCN6122", result.stdout)
+            stats.write_text(raw)
+            fixed = run(shells()[0], root, "E", "full-positive-control")
+            self.assertEqual(fixed.returncode, 0, fixed.stdout[-3000:])
+            self.assertIn("<<+ ATTACH 1: QCN6122", fixed.stdout)
 
     def test_validation_scripts_copied_as_siblings_into_tmp(self):
         for sh in shells():
