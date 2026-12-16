@@ -49,6 +49,45 @@ Use the same approved baseline and workload; no parameter changes. Once a dip is
 
 Sample gauges each second and retain event counters as cumulative deltas. Establish which TCL SRNG ID/direction/count is actually allocated and passed to firmware; HAL config is one TCL/WBM pair per radio although the NSS message advertises three slots. Do not infer firmware consumption of unused slots. A historical endpoint counter delta can detect occurrence only; it cannot prove the event preceded a throughput dip.
 
+### 4a. Directional OCM attribution (Wi-Fi NSS ON, no parameter changes)
+
+`n2h_pbuf_ocm_alloc_fail_payload` went 0 -> 67193 -> 129704 across two captures while DDR stayed healthy. Nothing was sampled mid-transfer, so the direction that causes it is unknown. Run this on each image under test, before any pbuf change.
+
+Start the sampler on the router from the UART shell. It only reads, and keeps compressed output in RAM:
+
+```sh
+echo idle > /tmp/phase
+while :; do
+  {
+    echo "### uptime=$(cut -d' ' -f1 /proc/uptime) phase=$(cat /tmp/phase)"
+    for f in /sys/kernel/debug/qca-nss-drv/stats/n2h /sys/kernel/debug/qca-nss-drv/stats/wifili \
+             /sys/kernel/debug/qca-nss-drv/stats/cpu_load_ubi \
+             /sys/kernel/debug/ath11k/*/tx_resource_stats /sys/kernel/debug/ath11k/*/soc_dp_stats; do
+      echo "== $f"; cat "$f"
+    done
+    grep -E '^(MemAvailable|MemFree|Slab|SUnreclaim):' /proc/meminfo
+    grep '^cpu' /proc/stat
+    for i in eth0 wan lan1; do echo "== ethtool $i"; ethtool -S "$i"; done
+  } 2>&1 | gzip >> /tmp/ocm-phases.gz
+  sleep 5
+done &
+```
+
+On the workstation, log a timestamped ping to the wired server for the whole run, and note the router uptime at one known UTC time. Then run the phases in this order, writing the phase name on the router (`echo down > /tmp/phase`) just before each:
+
+| Phase | Duration | Traffic (from the Wi-Fi client) |
+|---|---|---|
+| `idle` | 60 s | none |
+| `down` | 120 s | `iperf3 -c "$SERVER" -R -t 120 -i 1 -J --get-server-output` |
+| `down-recovery` | 120 s | none |
+| `up` | 120 s | `iperf3 -c "$SERVER" -t 120 -i 1 -J --get-server-output` |
+| `up-recovery` | 120 s | none |
+| `bidir` | 120 s | `iperf3 -c "$SERVER" --bidir -t 120 -i 1 -J --get-server-output` |
+
+Take an `ax23-validate.sh E` snapshot before `idle` and after `bidir`. Repeat the whole sequence three times, one of them with `up` before `down`, so direction is not confused with accumulated state. Stop the sampler with `kill $!`, copy `/tmp/ocm-phases.gz` off, and keep the existing memory stop gates.
+
+For each phase report the last-minus-first delta of: `n2h_pbuf_ocm_alloc_fail_payload`; DDR allocation failures; per-radio TX descriptor allocation failures and TX enqueue drops; TCL and completion-ring counters; switch and GMAC PAUSE counters. Report as gauges (min/median/max): DDR available buffers, TX descriptors in use, host CPU, NSS CPU, MemAvailable. Add receiver-side throughput, ping median and p95, and TCP retransmits. A decreasing counter means a reset: mark that phase invalid. A counter that rises in one direction's phase is correlation, not proof of cause, and `bidir` alone attributes nothing.
+
 ### 5. Conditional QCN6122 TCL 1024 A/B
 
 **Do not start unless all conditions hold:** active QCN6122 TCL-full events recur at or immediately before measured 5 GHz download dips; descriptor/completion, RX, wired, RF, endpoint and memory signals do not better explain them; actual ring mapping and firmware support for 1024 are confirmed; and the slot-count/message discrepancy is resolved. A rise in OCM misses alone is not this evidence.

@@ -5,8 +5,9 @@ The tplink,archer-ax23-v2 / mercusys,mr80x-v2 branch (patch 0021 on the
 pinned OpenWrt case) could write the running slot and flip the boot slot
 before the kept settings were saved:
 
-- it looked up "0:bootconfig", but the partition is "0:BOOTCONFIG", so
-  the primaryboot check never ran;
+- it looked up "0:bootconfig", but the AX23 v2 DTS labels the partition
+  "0:BOOTCONFIG", so the primaryboot check never ran there (MR80X v2
+  reads SMEM, whose parser lower-cases names, and keeps "0:bootconfig");
 - when fw_printenv failed it assumed slot 0 was running and wrote
   rootfs_1, which is the running slot when the device boots slot 1;
 - UPGRADE_OPT_USE_CURR_PART wrote the running slot;
@@ -64,19 +65,25 @@ index 72e263d..d8b12f4 100644
  platform_check_image() {
  	return 0;
  }
-@@ -229,43 +262,52 @@ platform_do_upgrade() {
+@@ -229,43 +262,58 @@ platform_do_upgrade() {
  		# tp_boot_idx=0 boots "rootfs", 1 boots "rootfs_1". primaryboot
  		# must stay 0, the stock loader and the button recovery pick the
  		# slot by name from tp_boot_idx alone. tp_boot_idx only changes
 -		# once the new slot is fully written.
 -		local tp active target newtp primaryboot bcidx bcfile
 +		# once the new slot is written and the kept settings are saved.
-+		local primaryboot bcidx bcfile
++		local primaryboot bcidx bcfile bcname
  
++		# AX23 v2 has fixed DTS labels; MR80X v2 reads SMEM, whose parser
++		# lower-cases every name.
++		case "$(board_name)" in
++		tplink,archer-ax23-v2) bcname="0:BOOTCONFIG" ;;
++		*) bcname="0:bootconfig" ;;
++		esac
 -		# Warn only, flipping primaryboot here would desync the running
 -		# and the next-boot slot names.
 -		bcidx=$(find_mtd_index "0:bootconfig")
-+		bcidx=$(find_mtd_index "0:BOOTCONFIG")
++		bcidx=$(find_mtd_index "$bcname")
  		if [ -n "$bcidx" ]; then
  			bcfile=/tmp/mtd"$bcidx".bin
  			dd if=/dev/mtd"$bcidx" of="$bcfile" bs=1 count=336 2>/dev/null
@@ -87,13 +94,13 @@ index 72e263d..d8b12f4 100644
 +				primaryboot=$(get_bootconfig_primaryboot "$bcfile" "rootfs")
 +				# 1 swaps the slot names: tp_boot_idx would select the wrong slot
 +				[ "$primaryboot" = "1" ] && {
-+					echo "primaryboot=1 in 0:BOOTCONFIG; refusing A/B upgrade"
++					echo "primaryboot=1 in $bcname; refusing A/B upgrade"
 +					nand_do_upgrade_failed
 +				}
 +				[ "$primaryboot" = "0" ] || \
 +					echo "WARNING: primaryboot=$primaryboot (expected 0)"
 +			else
-+				echo "WARNING: 0:BOOTCONFIG is not a valid bootconfig; primaryboot not checked"
++				echo "WARNING: $bcname is not a valid bootconfig; primaryboot not checked"
 +			fi
  		fi
  

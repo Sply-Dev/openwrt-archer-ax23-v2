@@ -16,7 +16,7 @@ Consequences:
   HYPOTHESIS. Either way the last field rode outside the declared message.
 - `nss_wifili_handler` drops a response whose `cm.cb` is NULL, because only
   NOTIFY responses use the registered callback. A NACK was therefore invisible,
-  and the radio carried on with firmware-default buffer counts while the host
+  and the radio carried on with unconfirmed buffer counts while the host
   believed its values were set.
 
 Patch `ath11k-ports/999-999-10`:
@@ -38,8 +38,8 @@ The firmware reply carries no request id, so correlation rests on these points.
   is kept across recovery, and the sender refuses before sending. Every request
   was therefore either answered before the next one, or was the last request
   on that SoC. A late ACK or NACK has no newer request to answer.
-- **Fail closed.** After a wedge the radio keeps the firmware's default buffer
-  counts, and the warning says so.
+- **State after a timeout is uncertain.** The firmware may or may not have
+  applied the request; the host only stops sending on that SoC.
 - **Teardown.** After `nss_unregister_wifili_if` the context is NULL and NSS
   drops the reply. That is the same lifetime rule as every other wifili
   message.

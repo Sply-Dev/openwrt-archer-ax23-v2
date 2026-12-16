@@ -147,8 +147,10 @@ class AbSysupgrade(unittest.TestCase):
         shutil.copytree(self.src / "lib", r / "lib")
         for d in ("proc", "dev", "tmp", "state", "sys/class/ubi"):
             (r / d).mkdir(parents=True, exist_ok=True)
+        # MR80X v2 takes its table from SMEM: the kernel parser lower-cases every name
+        names = [n.lower() for n in MTD] if board == "mercusys,mr80x-v2" else MTD
         (r / "proc/mtd").write_text("dev:    size   erasesize  name\n" + "".join(
-            f'mtd{i}: 00040000 00020000 "{n}"\n' for i, n in enumerate(MTD) if n not in (env or {}).get("drop_mtd", ())))
+            f'mtd{i}: 00040000 00020000 "{n}"\n' for i, n in enumerate(names) if n not in (env or {}).get("drop_mtd", ())))
         (r / "proc/cmdline").write_text(cmdline if cmdline is not None else
                                         f"console=ttyMSM0,115200n8 root=/dev/ubiblock{root_ubi}_1 coherent_pool=2M\n")
         if tp is not None:
@@ -249,6 +251,24 @@ class AbSysupgrade(unittest.TestCase):
 
     def test_bootconfig_primaryboot1_aborts(self):
         self.assert_failed_safely(self.run_upgrade(tp="0", bc=bootconfig(1)), "0", "rootfs")
+
+    # --- board-specific partition names ---
+    def test_mr80x_lowercase_primaryboot1_aborts(self):
+        res = self.run_upgrade(tp="0", bc=bootconfig(1), board="mercusys,mr80x-v2")
+        self.assert_failed_safely(res, "0", "rootfs")
+        self.assertIn("primaryboot=1 in 0:bootconfig", res[0])
+
+    def test_mr80x_lowercase_primaryboot0_proceeds(self):
+        out, log, tp, _ = self.run_upgrade(tp="0", bc=bootconfig(0), board="mercusys,mr80x-v2")
+        self.assertIn("WRITE rootfs_1 rootfs 2004", log, out)
+        self.assertEqual(tp, "1", out)
+        self.assertNotIn("WARNING", out)
+
+    def test_ax23_uppercase_primaryboot0_is_checked(self):
+        out = self.run_upgrade(tp="0", bc=bootconfig(0))[0]
+        self.assertNotIn("WARNING", out)
+        out = self.run_upgrade(tp="0", bc=b"\0" * 336)[0]
+        self.assertIn("0:BOOTCONFIG is not a valid bootconfig", out)
 
     # --- write, restore and selector failures (incl. interruption at each stage) ---
     def test_rootfs_write_failure_keeps_selector(self):

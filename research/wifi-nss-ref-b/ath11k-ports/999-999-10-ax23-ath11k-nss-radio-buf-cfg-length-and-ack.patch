@@ -26,9 +26,9 @@ its own completion and response (ab->nss.buf_cfg_complete), so its
 reply can never satisfy START, PDEV_INIT or any other wait, even if the
 callback runs while the requester is timing out. A timeout marks the SoC
 buf_cfg_wedged (kept across recovery): no further RADIO_BUF_CFG is sent,
-so a late ACK or NACK has no later request it could answer, and the
-radio keeps the firmware's default buffer counts (fail closed, one 5 s
-wait per radio at most). The reply reaches ath11k with the ab that
+so a late ACK or NACK has no later request it could answer (one 5 s
+wait per radio at most). After a timeout the firmware's buffer counts
+are uncertain: the request may or may not have been applied. The reply reaches ath11k with the ab that
 registered the SoC interface; after unregister NSS drops it.
 
 Evidence class: SOURCE VERIFIED against nss_wifili_if.h, TARGET COMPILED;

@@ -29,7 +29,7 @@ Items 1–3 and 7 sit in the pinned OpenWrt `mercusys,mr80x-v2` branch that 0021
     - When `/proc/cmdline` names `root=/dev/ubiblockN_…`, ubiN is that slot's UBI device.
     - Anything else aborts **before any write**. The attached slot is the kernel's own record of what it booted. TP-Link loaders put `ubi.mtd=<slot>` on the command line, as the AX55 branch of the same file relies on. The RAM-boot logs on hand carry no `ubi.mtd`, so the attach state is the check, not the command line.
   - **Target and refusals.** The target is the other slot and is validated through `find_mtd_index`. `UPGRADE_OPT_USE_CURR_PART` is refused.
-  - **Bootconfig.** `0:BOOTCONFIG` is now looked up by its real name. A valid bootconfig with `primaryboot=1` aborts. An invalid or unreadable bootconfig only warns, as before, because the stock AX23 bootconfig layout is not verified.
+  - **Bootconfig.** Each board is looked up by its real name: `0:BOOTCONFIG` on AX23 v2 (fixed DTS labels), `0:bootconfig` on MR80X v2 (`qcom,smem-part`; the kernel parser lower-cases names). A valid bootconfig with `primaryboot=1` aborts. An invalid or unreadable bootconfig only warns, as before, because the stock AX23 bootconfig layout is not verified.
   - **Order:**
     1. Write the target.
     2. Save the kept settings into the target's `rootfs_data`.
@@ -60,12 +60,13 @@ FAIL / ABORT --> reboot into the unchanged running slot
 
 ## Tests (HOST TESTED)
 
-- `tests/host/test_ax23_ab_sysupgrade.py`: 22 tests (26 cases with subtests), run under BusyBox ash against a simulated `/proc/mtd`, `/sys/class/ubi`, U-Boot environment and `0:BOOTCONFIG`. Every device command is a mock, so nothing touches a real device.
+- `tests/host/test_ax23_ab_sysupgrade.py`: 25 tests (29 cases with subtests), run under BusyBox ash against a simulated `/proc/mtd`, `/sys/class/ubi`, U-Boot environment and `0:BOOTCONFIG`. Every device command is a mock, so nothing touches a real device.
 - **Coverage:** running slot 0 and running slot 1; missing environment; absent or malformed variable; environment vs attached-slot conflict; both or no slots attached; `root=` on another UBI device; missing target MTD; `USE_CURR_PART`; `primaryboot` 0 and 1; rootfs and kernel write failures; truncated image; image without a board directory; settings-restore failure; selector write failure and readback mismatch; another board unaffected.
 - **Invariant checked in every test:** no write, volume removal, format or mount on the running slot.
 - **Negative controls:**
-  - Unpatched scripts: 19 of the 26 cases fail.
-  - Without 0029: 17 fail.
+  - Unpatched scripts: 21 of the 29 cases fail.
+  - Without 0029: 19 fail.
+  - With the earlier 0029 (`438074f`, upper case for both boards): 1 fails, the MR80X `primaryboot=1` case.
   - Without 0030: 2 fail, the write-failure tests.
   - The normal-operation cases pass in every configuration.
 
