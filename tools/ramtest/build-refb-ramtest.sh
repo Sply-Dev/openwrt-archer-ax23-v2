@@ -15,7 +15,10 @@
 #   ref:  kuncy7/openwrt-nss-edma 13b4ecf
 #
 # What it does, in order (stops at the first failure):
-#   0. refuse if bin/ already holds an installable image (stale output)
+#   0. refuse if bin/ already holds an installable image (stale output), if the
+#      AX23 DTS is not the pinned one, or if a required repo file differs from
+#      the core tree (check_build_inputs.py; AX23_RAMTEST_SYNC=1 copies exactly
+#      the files in required-sources.txt, keeping the old copy)
 #   1. stage strategy B (tools/stage-wifi-nss-ref-b.sh, incl. the .mbn links)
 #   2. DTS candidate A into the tree (dts-candidate/make-candidate.sh a);
 #      the original AX23 DTS is kept as *.pre-ramtest
@@ -31,7 +34,8 @@
 #      refuse if any installable image exists anywhere under bin/
 #   6. tools/ramtest/make_ramtest_fit.sh: kernel byte-identical, all NAND
 #      partitions read-only, RAM-test marker; validate_ramtest_fit.py
-#   7. check-refb-ramtest.py: A (FIT), B (candidate-A DTB), C (rootfs), D (bin)
+#   7. check-refb-ramtest.py: A (FIT), B (candidate-A DTB), C (rootfs), D (bin);
+#      check_build_inputs.py rootfs: the image holds the repo's required files
 #   8. copy only the RAM-test FIT + SHA256SUMS + check logs to <outdir>
 set -eu
 
@@ -53,12 +57,26 @@ say "approval reference: $AX23_RAMTEST_BUILD_APPROVED; research $(git -C "$top" 
 say "0. no stale installable image in bin/"
 pc=$(sh "$top/tools/ramtest/ramtest-artifacts.sh" precheck "$core/bin" 2>&1) || { printf '%s\n' "$pc" | tee -a "$log"; exit 5; }
 
+say "0b. build inputs: pinned AX23 DTS, repo files == core files"
+cbi="python3 -I $top/tools/ramtest/check_build_inputs.py"
+gate() { # <what> <command...>: log the output, stop on a non-zero exit
+	what=$1; shift
+	rc=0; r=$("$@" 2>&1) || rc=$?
+	printf '%s\n' "$r" | tee -a "$log"
+	[ "$rc" = 0 ] || { say "$what: refusing"; exit 4; }
+}
+gate "AX23 DTS is not the pinned input" $cbi dts "$core"
+gate "core package files differ from the repo (AX23_RAMTEST_SYNC=1 copies them)" $cbi packages "$core" ${AX23_RAMTEST_SYNC:+--sync}
+
 say "1. stage strategy B"
 sh "$top/tools/stage-wifi-nss-ref-b.sh" "$core" "$ref" >> "$log" 2>&1
 
 say "2. DTS candidate A"
 dts=$core/target/linux/qualcommax/dts
 [ -f "$dts/ipq5018-archer-ax23-v2.dts.pre-ramtest" ] || cp "$dts/ipq5018-archer-ax23-v2.dts" "$dts/ipq5018-archer-ax23-v2.dts.pre-ramtest"
+# the live DTS is replaced below: keep it if it is not the preserved original (earlier candidate or local edit)
+cmp -s "$dts/ipq5018-archer-ax23-v2.dts" "$dts/ipq5018-archer-ax23-v2.dts.pre-ramtest" || \
+	cp -n "$dts/ipq5018-archer-ax23-v2.dts" "$dts/ipq5018-archer-ax23-v2.dts.replaced.$(sha256sum "$dts/ipq5018-archer-ax23-v2.dts" | cut -c1-12)"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 sh "$rb/dts-candidate/make-candidate.sh" "$dts/ipq5018-archer-ax23-v2.dts.pre-ramtest" "$ref" "$tmp/cand" a >> "$log" 2>&1
 cp "$tmp/cand/ipq5018-qcn6122-wcss-sec.dtsi" "$tmp/cand/ipq5018-archer-ax23-v2.dts" "$dts/"
@@ -99,7 +117,7 @@ sh "$top/tools/ramtest/ramtest-artifacts.sh" prevent "$core" >> "$log" 2>&1 || {
 
 say "4. rootfs overlays: manual Stage 4a gate and no ath11k autoload"
 mkdir -p files/etc/modules.d files/etc/uci-defaults
-printf '%s\n' '# RAM test: load ath11k manually only after M1; use the documented kmodloader module-options directory for debug_mask=0x61' > files/etc/modules.d/ath11k-ahb
+printf '%s\n' '# RAM test: load ath11k manually only after M1; use the documented kmodloader module-options directory for debug_mask=0x60 (0x01 oopses in the root-PD notifier unless 999-999-06 is applied)' > files/etc/modules.d/ath11k-ahb
 install -m 0644 "$top/tools/ramtest/overlays/stage4a/zz-stage4a-manual" files/etc/uci-defaults/zz-stage4a-manual
 
 say "5. build (initramfs FIT only)"
@@ -122,6 +140,9 @@ sh "$rb/dts-candidate/compile-dtb.sh" "$ksrc" "$dts" "$tmp/base/ipq5018-archer-a
 python3 -I "$top/tools/ramtest/check-refb-ramtest.py" --dtc "$dtc" --orig "$init" --ramtest "$tmp/ax23-refb-ramtest.itb" \
 	--rootfs "$root" --bin bin --baseline-dts "$tmp/base/baseline.dts" 2>&1 | tee "$out/check-refb-ramtest.txt" | tail -1
 grep -qx 'RESULT: PASS' "$out/check-refb-ramtest.txt" || { say "safety gate failed"; exit 7; }
+rc=0; r=$($cbi rootfs "$root" 2>&1) || rc=$?
+printf '%s\n' "$r" | tee -a "$log" "$out/check-build-inputs.txt"
+[ "$rc" = 0 ] || { say "image lacks the intended repo change: refusing"; exit 7; }
 
 say "8. output"
 cp "$tmp/ax23-refb-ramtest.itb" "$out/"

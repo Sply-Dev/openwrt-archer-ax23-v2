@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Files whose repo version MUST be what the RAM-test image runs.
+#   <path in repo and in the core tree>   <path in the image rootfs>
+# check_build_inputs.py packages/rootfs read this; add a line when a branch
+# change must be provably in the image. Only files, never whole trees.
+package/nss/nss-tools/files/nss-dwmac-up   usr/sbin/nss-dwmac-up
