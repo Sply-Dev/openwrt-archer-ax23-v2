@@ -115,31 +115,48 @@ for case in ax23:dwmac:governor other:dwmac:start ax23:none:start; do
   echo "PASS boot $case"
 done
 
-# nss-dwmac-up's readiness check, the only one left.
-sed -n '/^nss_core_ready() {/,/^}/p' "$up" |
+# nss-dwmac-up's readiness checks: nss_core_ready (pbuf) and fw_started
+# (takeover), both through the one anchored glue_started match.
+{ sed -n '/^nss_core_ready() {/,/^}/p' "$up"; grep '^glue_started() {' "$up"; grep '^fw_started() {' "$up"; } |
   sed "s@/sys/kernel/debug/qca-nss-drv/stats/n2h@$tmp/n2h@g" > ready
+test "$(grep -c '^glue_started() {\|^fw_started() {' ready)" = 2
 . ./ready
 GLUE_STATUS=$tmp/glue
 # The driver prints "phys_if <n>: <state> dev=..." (dwmac_nss_status_show), so
 # a started port is always followed by a space. Absent status = glue not
 # loaded = no evidence of a started port: fail closed.
-for case in ax23:missing-debugfs:1 ax23:no-status:1 ax23:idle:1 ax23:armed:1 ax23:overridden:1 ax23:startedness:1 ax23:no-index:1 ax23:bad-index:1 ax23:first-idle-second-started:0 ax23:started:0 ax23:started-eol:0 other:idle:0; do
-  WIFI_BOARD=${case%%:*}; rest=${case#*:}; state=${rest%:*}
-  [ "$WIFI_BOARD" = ax23 ] && WIFI_BOARD=tplink,archer-ax23-v2
-  : > n2h
-  echo "phys_if 1: $state dev=eth0 fw_link=up" > glue
-  case "$state" in
+write_glue() { # <state>: a status file for that case
+  echo "phys_if 1: $1 dev=eth0 fw_link=up" > glue
+  case "$1" in
     missing-debugfs) rm -f n2h glue ;;
     no-status) rm -f glue ;;
     no-index) echo 'phys_if : started dev=eth0 fw_link=up' > glue ;;
     bad-index) echo 'phys_if x: started dev=eth0 fw_link=up' > glue ;;
+    dev-named-started) echo 'phys_if 1: idle dev=started (not in fw_mask)' > glue ;;
     first-idle-second-started) printf 'fw_mask: 0x2\nphys_if 0: idle dev=wan (not in fw_mask)\nphys_if 1: started dev=eth0 fw_link=up\n' > glue ;;
     started-eol) echo 'phys_if 1: started' > glue ;;
   esac
+}
+for case in ax23:missing-debugfs:1 ax23:no-status:1 ax23:idle:1 ax23:armed:1 ax23:overridden:1 ax23:startedness:1 ax23:dev-named-started:1 ax23:no-index:1 ax23:bad-index:1 ax23:first-idle-second-started:0 ax23:started:0 ax23:started-eol:0 other:idle:0; do
+  WIFI_BOARD=${case%%:*}; rest=${case#*:}; state=${rest%:*}
+  [ "$WIFI_BOARD" = ax23 ] && WIFI_BOARD=tplink,archer-ax23-v2
+  : > n2h
+  write_glue "$state"
   # Only zero / non-zero matters (grep returns 2 for an unreadable file).
   rc=0; nss_core_ready || rc=1
   test "$rc" = "${rest#*:}"
   echo "PASS ready $case"
+done
+
+# fw_started gates the takeover on every board that runs the script, and polls
+# the status alone (no n2h file): same token, same cases, no board test.
+for case in no-status:1 idle:1 armed:1 overridden:1 startedness:1 dev-named-started:1 no-index:1 bad-index:1 first-idle-second-started:0 started:0 started-eol:0; do
+  state=${case%:*}
+  write_glue "$state"
+  rm -f n2h
+  rc=0; fw_started || rc=1
+  test "$rc" = "${case#*:}"
+  echo "PASS fw_started $case"
 done
 
 # The real pool writer again (the wired cases above replaced it with a stub).

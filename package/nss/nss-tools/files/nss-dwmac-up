@@ -122,8 +122,12 @@ fi
 nss_core_ready() {
   [ -r /sys/kernel/debug/qca-nss-drv/stats/n2h ] || return 1
   [ "$WIFI_BOARD" = tplink,archer-ax23-v2 ] || return 0
-  grep -Eq '^phys_if [0-9]+: started([[:space:]]|$)' "$GLUE_STATUS" 2>/dev/null
+  glue_started
 }
+
+# A port line is "phys_if <n>: <state> dev=..."; match the state token only, so
+# neither a longer state nor a netdev named "started" counts.
+glue_started() { grep -Eq '^phys_if [0-9]+: started([[:space:]]|$)' "$GLUE_STATUS" 2>/dev/null; }
 
 PBUF_TUNED=0
 pbuf_tune() {
@@ -343,7 +347,7 @@ wifi_sync_netifd() {
   return 0
 }
 
-fw_started() { grep -q started $GLUE_STATUS 2>/dev/null; }
+fw_started() { glue_started; }
 poll_until 15 fw_started || {
   if [ "$WIFI_ACTIVATION" = experimental ] && [ "$WIFI_OFFLOAD" = 1 ]; then
     /usr/sbin/nss-wifi-experiment state failed_firmware || true
