@@ -114,14 +114,15 @@ fi
 #
 # It used to be called only from the Wi-Fi offload path, so every board with
 # nss.general.wifi_offload at 0 ran the firmware on default pools.
-# On the AX23 also wait for the glue, where it exposes its status, to report a
-# started port: the N2H stats file alone appears while the core is still probing.
+# On the AX23 also wait for the glue to report a started port ("phys_if N:
+# started ..." in its status; no status = glue not loaded = not ready): the N2H
+# stats file alone appears while the core is still probing.
 # "started" describes the port, not the core; the pool readbacks in the init
 # script remain the proof that sizing worked.
 nss_core_ready() {
   [ -r /sys/kernel/debug/qca-nss-drv/stats/n2h ] || return 1
   [ "$WIFI_BOARD" = tplink,archer-ax23-v2 ] || return 0
-  [ ! -e "$GLUE_STATUS" ] || grep -q '^phys_if [0-9]*: started' "$GLUE_STATUS" 2>/dev/null
+  grep -Eq '^phys_if [0-9]+: started([[:space:]]|$)' "$GLUE_STATUS" 2>/dev/null
 }
 
 PBUF_TUNED=0

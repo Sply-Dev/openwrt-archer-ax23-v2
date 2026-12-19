@@ -120,7 +120,10 @@ sed -n '/^nss_core_ready() {/,/^}/p' "$up" |
   sed "s@/sys/kernel/debug/qca-nss-drv/stats/n2h@$tmp/n2h@g" > ready
 . ./ready
 GLUE_STATUS=$tmp/glue
-for case in ax23:missing-debugfs:1 ax23:no-status:0 ax23:idle:1 ax23:armed:1 ax23:overridden:1 ax23:started:0 other:idle:0; do
+# The driver prints "phys_if <n>: <state> dev=..." (dwmac_nss_status_show), so
+# a started port is always followed by a space. Absent status = glue not
+# loaded = no evidence of a started port: fail closed.
+for case in ax23:missing-debugfs:1 ax23:no-status:1 ax23:idle:1 ax23:armed:1 ax23:overridden:1 ax23:startedness:1 ax23:no-index:1 ax23:bad-index:1 ax23:first-idle-second-started:0 ax23:started:0 ax23:started-eol:0 other:idle:0; do
   WIFI_BOARD=${case%%:*}; rest=${case#*:}; state=${rest%:*}
   [ "$WIFI_BOARD" = ax23 ] && WIFI_BOARD=tplink,archer-ax23-v2
   : > n2h
@@ -128,8 +131,13 @@ for case in ax23:missing-debugfs:1 ax23:no-status:0 ax23:idle:1 ax23:armed:1 ax2
   case "$state" in
     missing-debugfs) rm -f n2h glue ;;
     no-status) rm -f glue ;;
+    no-index) echo 'phys_if : started dev=eth0 fw_link=up' > glue ;;
+    bad-index) echo 'phys_if x: started dev=eth0 fw_link=up' > glue ;;
+    first-idle-second-started) printf 'fw_mask: 0x2\nphys_if 0: idle dev=wan (not in fw_mask)\nphys_if 1: started dev=eth0 fw_link=up\n' > glue ;;
+    started-eol) echo 'phys_if 1: started' > glue ;;
   esac
-  rc=0; nss_core_ready || rc=$?
+  # Only zero / non-zero matters (grep returns 2 for an unreadable file).
+  rc=0; nss_core_ready || rc=1
   test "$rc" = "${rest#*:}"
   echo "PASS ready $case"
 done
