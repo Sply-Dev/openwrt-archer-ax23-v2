@@ -151,5 +151,132 @@ class Packages(unittest.TestCase):
         self.assertEqual(run(self.tool, "packages", self.core, "--force")[0], 64)
 
 
+class Provenance(unittest.TestCase):
+    """A required file must exist at HEAD; untracked, ignored or staged-only files have no commit."""
+
+    EXTRA = "package/kernel/mac80211/files/extra-required"
+    setUp = Packages.setUp
+
+    def listed(self, content=b"x\n"):
+        lst = self.repo / "tools/ramtest/required-sources.txt"
+        lst.write_text(lst.read_text() + f"{self.EXTRA}   etc/extra\n")
+        (self.repo / self.EXTRA).parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / self.EXTRA).write_bytes(content)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "list", cwd=self.repo)  # list itself is tracked
+        (self.core / self.EXTRA).parent.mkdir(parents=True, exist_ok=True)
+        (self.core / self.EXTRA).write_bytes(content)
+        (self.core / REL).write_bytes(NEW)
+        (self.root / "etc").mkdir(parents=True, exist_ok=True)
+        (self.root / "etc/extra").write_bytes(content)
+        (self.root / INST).write_bytes(NEW)
+
+    def check_refused(self):
+        for cmd in (("packages", self.core), ("rootfs", self.root)):
+            rc, out = run(self.tool, *cmd)
+            self.assertEqual(rc, 4, out)
+            self.assertIn("not committed at HEAD", out)
+            self.assertIn(self.EXTRA, out)
+
+    def test_untracked_refused(self):
+        self.listed()
+        self.check_refused()
+
+    def test_staged_only_refused(self):
+        self.listed()
+        git("add", self.EXTRA, cwd=self.repo)
+        self.check_refused()
+
+    def test_ignored_refused(self):
+        self.listed()
+        (self.repo / ".git/info/exclude").write_text(self.EXTRA + "\n")
+        self.check_refused()
+
+    def test_committed_file_names_its_commit(self):
+        self.listed()
+        git("add", self.EXTRA, cwd=self.repo)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "extra", cwd=self.repo)
+        sha = git("rev-parse", "--short", "HEAD", cwd=self.repo).stdout.decode().strip()
+        for cmd in (("packages", self.core), ("rootfs", self.root)):
+            rc, out = run(self.tool, *cmd)
+            self.assertEqual(rc, 0, out)
+            self.assertIn(f"commit {sha}", out)
+
+    def test_not_a_git_checkout_fails_closed(self):
+        shutil.rmtree(self.repo / ".git")
+        (self.core / REL).write_bytes(NEW)
+        self.assertEqual(run(self.tool, "packages", self.core)[0], 4)
+
+
+class StagedPbufInit(unittest.TestCase):
+    PB = "etc/init.d/qca-nss-pbuf"
+
+    def setUp(self):
+        Packages.setUp(self)
+        (self.root / INST).write_bytes(NEW)
+        self.staged = self.t / "staged-init"
+        self.staged.write_bytes(b"#!/bin/sh /etc/rc.common\n# patched pbuf\n")
+        (self.root / self.PB).parent.mkdir(parents=True)
+
+    def rootfs(self, *extra):
+        return run(self.tool, "rootfs", self.root, *extra)
+
+    def test_image_matches_staged(self):
+        (self.root / self.PB).write_bytes(self.staged.read_bytes())
+        rc, out = self.rootfs(self.staged)
+        self.assertEqual(rc, 0, out)
+        self.assertIn(self.PB, out)
+
+    def test_image_has_pristine_init_refused(self):
+        (self.root / self.PB).write_bytes(b"#!/bin/sh /etc/rc.common\n# pristine\n")
+        rc, out = self.rootfs(self.staged)
+        self.assertEqual(rc, 4)
+        self.assertIn("lacks the intended pbuf init", out)
+
+    def test_image_without_init_refused(self):
+        rc, out = self.rootfs(self.staged)
+        self.assertEqual(rc, 4)
+        self.assertIn("not in the built rootfs", out)
+
+    def test_missing_staged_file_refused(self):
+        (self.root / self.PB).write_bytes(b"x")
+        rc, out = self.rootfs(self.t / "nope")
+        self.assertEqual(rc, 4)
+        self.assertIn("not found", out)
+
+    def test_still_reports_required_file_mismatch(self):
+        (self.root / self.PB).write_bytes(self.staged.read_bytes())
+        (self.root / INST).write_bytes(OLD)
+        self.assertEqual(self.rootfs(self.staged)[0], 4)
+
+
+class SyncFlag(unittest.TestCase):
+    """Only AX23_RAMTEST_SYNC=1 may turn on --sync in build-refb-ramtest.sh."""
+
+    SCRIPT = REPO / "tools/ramtest/build-refb-ramtest.sh"
+
+    def flag(self, **env):
+        # The helper is a single line; never run more of the build script than that.
+        lines = [l for l in self.SCRIPT.read_text().splitlines() if l.startswith("sync_flag() {") and l.endswith("}")]
+        self.assertEqual(len(lines), 1)
+        fn = lines[0]
+        r = subprocess.run(["sh", "-c", fn + "\nprintf '[%s]' $(sync_flag)"], capture_output=True, text=True,
+                           env={"PATH": "/usr/bin:/bin", **env})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def test_unset(self):
+        self.assertEqual(self.flag(), "[]")
+
+    def test_only_exactly_one_enables(self):
+        self.assertEqual(self.flag(AX23_RAMTEST_SYNC="1"), "[--sync]")
+        for v in ("", "0", "2", "01", "1 ", " 1", "true", "yes", "-1", "1;touch x", "$(id)"):
+            self.assertEqual(self.flag(AX23_RAMTEST_SYNC=v), "[]", repr(v))
+
+    def test_script_uses_the_helper_not_the_plus_expansion(self):
+        text = self.SCRIPT.read_text()
+        self.assertIn("$(sync_flag)", text)
+        self.assertNotIn(":+--sync", text)
+
+
 if __name__ == "__main__":
     unittest.main()

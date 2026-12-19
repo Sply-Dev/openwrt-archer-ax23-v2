@@ -36,6 +36,7 @@
 #      partitions read-only, RAM-test marker; validate_ramtest_fit.py
 #   7. check-refb-ramtest.py: A (FIT), B (candidate-A DTB), C (rootfs), D (bin);
 #      check_build_inputs.py rootfs: the image holds the repo's required files
+#      and the staged qca-nss-pbuf init
 #   8. copy only the RAM-test FIT + SHA256SUMS + check logs to <outdir>
 set -eu
 
@@ -66,7 +67,10 @@ gate() { # <what> <command...>: log the output, stop on a non-zero exit
 	[ "$rc" = 0 ] || { say "$what: refusing"; exit 4; }
 }
 gate "AX23 DTS is not the pinned input" $cbi dts "$core"
-gate "core package files differ from the repo (AX23_RAMTEST_SYNC=1 copies them)" $cbi packages "$core" ${AX23_RAMTEST_SYNC:+--sync}
+# Only an explicit 1 syncs; unset, empty, 0 or anything else compares only.
+sync_flag() { case "${AX23_RAMTEST_SYNC-}" in 1) echo --sync ;; esac; }
+# shellcheck disable=SC2046  # empty or "--sync": word splitting is the point
+gate "core package files differ from the repo (AX23_RAMTEST_SYNC=1 copies them)" $cbi packages "$core" $(sync_flag)
 
 say "1. stage strategy B"
 sh "$top/tools/stage-wifi-nss-ref-b.sh" "$core" "$ref" >> "$log" 2>&1
@@ -140,7 +144,7 @@ sh "$rb/dts-candidate/compile-dtb.sh" "$ksrc" "$dts" "$tmp/base/ipq5018-archer-a
 python3 -I "$top/tools/ramtest/check-refb-ramtest.py" --dtc "$dtc" --orig "$init" --ramtest "$tmp/ax23-refb-ramtest.itb" \
 	--rootfs "$root" --bin bin --baseline-dts "$tmp/base/baseline.dts" 2>&1 | tee "$out/check-refb-ramtest.txt" | tail -1
 grep -qx 'RESULT: PASS' "$out/check-refb-ramtest.txt" || { say "safety gate failed"; exit 7; }
-rc=0; r=$($cbi rootfs "$root" 2>&1) || rc=$?
+rc=0; r=$($cbi rootfs "$root" "$core/package/kernel/mac80211/files/qca-nss-pbuf.init" 2>&1) || rc=$?
 printf '%s\n' "$r" | tee -a "$log" "$out/check-build-inputs.txt"
 [ "$rc" = 0 ] || { say "image lacks the intended repo change: refusing"; exit 7; }
 

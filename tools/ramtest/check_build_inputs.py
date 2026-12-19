@@ -4,7 +4,9 @@
 
   check_build_inputs.py dts <core>                 pinned AX23 DTS before any compile
   check_build_inputs.py packages <core> [--sync]   repo files == core tree files
-  check_build_inputs.py rootfs <rootfs-dir>        built rootfs == repo files
+  check_build_inputs.py rootfs <rootfs-dir> [<staged-pbuf-init>]
+                                                   built rootfs == repo files, and
+                                                   /etc/init.d/qca-nss-pbuf == the staged init
 
 Exit: 0 ok, 4 mismatch (nothing is overwritten except by an explicit --sync of
 the files listed in required-sources.txt), 64 usage.
@@ -19,6 +21,7 @@ from pathlib import Path
 
 TOP = Path(__file__).resolve().parents[2]
 LIST = Path(__file__).with_name("required-sources.txt")
+PBUF_INST = "etc/init.d/qca-nss-pbuf"
 # Same pin as research/wifi-nss-ref-b/dts-candidate/make-candidate.sh (a test keeps them equal).
 DTS_REL = "target/linux/qualcommax/dts/ipq5018-archer-ax23-v2.dts"
 DTS_SHA = "e7a59e653f137d49203619f001a24d65d580909b71096c4a983fc3de1b761291"
@@ -46,11 +49,22 @@ def repo_file(rel):
     if not p.is_file():
         print(f"FAIL {rel}: not in the repo checkout {TOP}")
         return None
+    # Committed provenance: the path must exist at HEAD. git diff alone passes an
+    # untracked, ignored or staged-only file, and a missing repo fails closed.
+    head = subprocess.run(["git", "-C", str(TOP), "rev-parse", "--verify", "-q", f"HEAD:{rel}"], capture_output=True)
+    if head.returncode != 0:
+        print(f"FAIL {rel}: not committed at HEAD (untracked, ignored or only staged); provenance must name a commit")
+        return None
     git = subprocess.run(["git", "-C", str(TOP), "diff", "--quiet", "HEAD", "--", rel])
     if git.returncode not in (0,):  # 1 = modified; also fail if git is unusable
         print(f"FAIL {rel}: has uncommitted changes; provenance must name a commit")
         return None
     return p
+
+
+def commit(rel):
+    r = subprocess.run(["git", "-C", str(TOP), "log", "-1", "--format=%h", "--", rel], capture_output=True, text=True)
+    return r.stdout.strip() or "?"
 
 
 def cmd_dts(core):
@@ -83,7 +97,7 @@ def cmd_packages(core, sync):
         want = sha(s)
         have = sha(d) if d.is_file() else None
         if have == want:
-            print(f"OK {rel} {want[:12]}")
+            print(f"OK {rel} {want[:12]} (repo commit {commit(rel)})")
             continue
         print(f"{'STALE' if have else 'MISSING'} {rel}: core {have and have[:12]} != repo {want[:12]}")
         if not sync:
@@ -100,8 +114,21 @@ def cmd_packages(core, sync):
     return 4 if bad else 0
 
 
-def cmd_rootfs(root):
+def cmd_rootfs(root, staged=None):
     bad = 0
+    if staged is not None:  # the init the build staged; the image must carry exactly it
+        s, d = Path(staged), Path(root) / PBUF_INST
+        if not s.is_file():
+            print(f"FAIL staged pbuf init {s}: not found")
+            bad += 1
+        elif not d.is_file():
+            print(f"FAIL /{PBUF_INST}: not in the built rootfs")
+            bad += 1
+        elif sha(d) != sha(s):
+            print(f"FAIL /{PBUF_INST}: image {sha(d)[:12]} != staged {sha(s)[:12]} (image lacks the intended pbuf init)")
+            bad += 1
+        else:
+            print(f"OK /{PBUF_INST} {sha(d)[:12]} == staged init")
     for rel, inst in entries():
         s = repo_file(rel)
         d = Path(root) / inst
@@ -114,7 +141,7 @@ def cmd_rootfs(root):
             print(f"FAIL /{inst}: image {sha(d)[:12]} != repo {rel} {sha(s)[:12]} (image lacks the intended change)")
             bad += 1
         else:
-            print(f"OK /{inst} {sha(d)[:12]} == repo {rel}")
+            print(f"OK /{inst} {sha(d)[:12]} == repo {rel} (commit {commit(rel)})")
     return 4 if bad else 0
 
 
@@ -123,8 +150,8 @@ def main(a):
         return cmd_dts(a[1])
     if len(a) in (2, 3) and a[0] == "packages" and (len(a) == 2 or a[2] == "--sync"):
         return cmd_packages(a[1], len(a) == 3)
-    if len(a) == 2 and a[0] == "rootfs":
-        return cmd_rootfs(a[1])
+    if len(a) in (2, 3) and a[0] == "rootfs":
+        return cmd_rootfs(*a[1:])
     print(__doc__, file=sys.stderr)
     return 64
 
