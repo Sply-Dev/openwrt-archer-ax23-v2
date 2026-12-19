@@ -136,7 +136,12 @@ pbuf_tune() {
   fi
   if poll_until 30 nss_core_ready; then
     local result
-    if result=$(/etc/init.d/qca-nss-pbuf start); then
+    # kmod-ath11k ships the pbuf init, so a wired-only image may not have it.
+    # With Wi-Fi offload requested, a missing init stays a failure.
+    if [ ! -x /etc/init.d/qca-nss-pbuf ] && [ "$WIFI_BOARD" = tplink,archer-ax23-v2 ] &&
+       [ "${WIFI_OFFLOAD:-}" != 1 ]; then
+      PBUF_NO_INIT=1
+    elif result=$(/etc/init.d/qca-nss-pbuf start); then
       if printf '%s\n' "$result" | grep -Fxq 'AX23-pbuf: writes-complete wifi=unchanged'; then
         PBUF_TUNED=1
       elif [ "$WIFI_BOARD" = tplink,archer-ax23-v2 ]; then
@@ -382,8 +387,13 @@ fi
 # pools after the arm.
 pbuf_tune
 if [ "$WIFI_BOARD" = tplink,archer-ax23-v2 ] && [ "$PBUF_TUNED" != 1 ]; then
-  echo "ERROR: AX23-pbuf: degraded, packet-buffer pools were not confirmed"
-  logger -t nss -p daemon.err "AX23-pbuf: degraded, packet-buffer pools were not confirmed"
+  if [ "${PBUF_NO_INIT:-0}" = 1 ]; then
+    echo "AX23-pbuf: no pbuf init in this image, pools stay at firmware defaults"
+    logger -t nss -p daemon.info "AX23-pbuf: no pbuf init in this image, pools stay at firmware defaults"
+  else
+    echo "ERROR: AX23-pbuf: degraded, packet-buffer pools were not confirmed"
+    logger -t nss -p daemon.err "AX23-pbuf: degraded, packet-buffer pools were not confirmed"
+  fi
 fi
 
 # Only now teach the firmware the VLANs: on load, vlan-mgr's netdevice

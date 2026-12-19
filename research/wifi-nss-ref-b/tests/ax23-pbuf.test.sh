@@ -18,9 +18,12 @@ sed -n '/^pbuf_tune() {/,/^}/p' "$up" | sed 's@/etc/init.d/qca-nss-pbuf@mock_ini
 . ./tune
 WIFI_BOARD=tplink,archer-ax23-v2
 poll_until() { return 0; }
+# pbuf_tune tests the init with -x; the call itself goes to the function below.
+: > mock_init; chmod +x mock_init
 mock_init() {
   case "$scenario" in
     skipped) return 0 ;;
+    missing) return 127 ;;
     late_failure) echo 'AX23-pbuf: writes-complete wifi=unchanged'; return 1 ;;
     *) ax23_pools ;;
   esac
@@ -183,6 +186,25 @@ grep -q 'daemon.err' log
 echo "PASS never ready is degraded"
 
 : > n2h; echo 'phys_if 1: started dev=eth0' > glue
+
+# No init in the image: informational when wired-only, degraded with Wi-Fi offload.
+rm mock_init
+for offload in 0 1; do
+  reset_pools; scenario=missing; PBUF_NO_INIT=0; WIFI_OFFLOAD=$offload
+  { pbuf_tune; . ./degraded; } > out 2>/dev/null
+  test "$PBUF_TUNED" = 0
+  test ! -s requests
+  if [ "$offload" = 0 ]; then
+    grep -q 'no pbuf init in this image' out
+    grep -q 'daemon.info' log
+    ! grep -q 'degraded\|WARN' out
+  else
+    grep -q 'AX23-pbuf: degraded' out
+    grep -q 'daemon.err' log
+  fi
+  echo "PASS missing init offload=$offload"
+done
+: > mock_init; chmod +x mock_init; PBUF_NO_INIT=0; WIFI_OFFLOAD=0
 
 # Failed write, then the later call succeeds: one allocation in total.
 reset_pools; scenario=nack; pbuf_tune > out; test "$PBUF_TUNED" = 0
