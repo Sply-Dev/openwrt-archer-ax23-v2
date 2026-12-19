@@ -1,6 +1,6 @@
 --- a/files/qca-nss-pbuf.init
 +++ b/files/qca-nss-pbuf.init
-@@ -36,6 +36,26 @@ soc_is_ipq5018() {
+@@ -36,6 +36,26 @@
    tr '\0' '\n' 2> /dev/null < /proc/device-tree/compatible | grep -qx 'qcom,ipq5018'
  }
  
@@ -27,7 +27,7 @@
  apply_sysctl() {
    # Where nss-dwmac-up exists (ipq50xx qca-dwmac-nss data plane) it owns ECM:
    # it loads it after the VLAN, PPPoE and DSA managers and the LAN bridge, and
-@@ -119,18 +139,19 @@ apply_nss_config() {
+@@ -119,18 +139,19 @@
    local auto_scale num_cpus
    local hash_bitmap
  
@@ -53,17 +53,39 @@
      logger -t $NAME -s user.warn "Module parameter 'nss_offload=0'. Skipping applying wifi nss configs"
      exit 1
    fi
-@@ -233,7 +254,12 @@ apply_nss_config() {
+@@ -233,7 +254,13 @@
        # bottomed at 2 MB available with 2048. If a 256 MB board does drop
        # Wi-Fi frames under load, 2048 is the tested fallback.
      256 | 256m*)
 -      if soc_is_ipq5018; then
 +      if [ "$board" = tplink,archer-ax23-v2 ]; then
 +        soc_is_ipq5018 && ax23_pools || {
-+          logger -s -t "$NAME" "AX23 pbuf operation failed, firmware state uncertain"
++          logger -s -t "$NAME" "AX23-pbuf: error, pool sizing failed, firmware state uncertain"
 +          exit 1
 +        }
++        logger -t "$NAME" "AX23-pbuf: completed extra=802816 high_water=16336"
 +      elif soc_is_ipq5018; then
          extra_pbuf_core0=800000 n2h_high_water_core0=16336 n2h_wifi_pool_buf=0 apply_sysctl
        else
          extra_pbuf_core0=3100000 n2h_high_water_core0=30258 n2h_wifi_pool_buf=4096 apply_sysctl
+@@ -314,6 +341,20 @@
+   done
+ }
+ 
++# rc.common's boot() is start(). On the AX23 the boot call leaves the pools
++# alone: nss-dwmac-up is their only automatic owner and calls start() once the
++# firmware is armed, so two callers can never size them at the same time.
++boot() {
++  if [ -x /usr/sbin/nss-dwmac-up ] && [ "$(board_name)" = tplink,archer-ax23-v2 ]; then
++    set_scaling_governor
++    set_scaling_max_freq
++    set_stats_disable
++    logger -t $NAME "AX23-pbuf: deferred, nss-dwmac-up sizes the pools"
++    return 0
++  fi
++  start
++}
++
+ start() {
+ 
+   set_scaling_governor
