@@ -20,7 +20,8 @@ class WifiAutoloadTests(unittest.TestCase):
 
     def run_init(self, *, wifi_autoload=None, manual_activation="0", enabled="0", init=INIT,
                  command="start_service", fail_set=False, no_wireless=False,
-                 expect_success=True, source_override=None, pending_defaults=False):
+                 expect_success=True, source_override=None, pending_defaults=False,
+                 board="", topology=""):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             log = root / "calls"
@@ -42,6 +43,7 @@ class WifiAutoloadTests(unittest.TestCase):
                         "switch_to_trunk() { echo switch_to_trunk >> \"$CALL_LOG\"; return 1; }\n"
                         "switch_to_8021q() { echo switch_to_8021q >> \"$CALL_LOG\"; return 1; }\n"
                         "wifi_load() { echo wifi_load:$1 >> \"$CALL_LOG\"; return 0; }\n"
+                        "board_name() { echo \"$TEST_BOARD\"; }\n"
                     )
                     source = stubs + helpers + "\n" + body
                 else:
@@ -52,6 +54,7 @@ class WifiAutoloadTests(unittest.TestCase):
                 "case \"$*\" in\n"
                 "  *nss.general.manual_activation*) [ \"$TEST_MANUAL\" = 1 ] && echo 1 ;;\n"
                 "  *nss.general.wifi_autoload*) [ -n \"$TEST_AUTOLOAD\" ] && echo \"$TEST_AUTOLOAD\" ;;\n"
+                "  *nss.general.topology*) echo \"$TEST_TOPOLOGY\" ;;\n"
                 "  *nss.general.enabled*) echo \"$TEST_ENABLED\" ;;\n"
                 "  *show\\ wireless*) [ \"$TEST_NO_WIRELESS\" = 1 ] || printf '%s\\n' wireless.radio0=wifi-device wireless.default_radio0=wifi-iface ;;\n"
                 "  *set*) echo uci \"$*\" >> \"$CALL_LOG\"; [ \"$TEST_FAIL_SET\" != 1 ] ;;\n"
@@ -64,7 +67,7 @@ class WifiAutoloadTests(unittest.TestCase):
             env = os.environ.copy()
             env.update(PATH=f"{root}{os.pathsep}{env['PATH']}", CALL_LOG=str(log), TEST_ENABLED=enabled,
                        TEST_MANUAL=manual_activation or "0", TEST_NO_WIRELESS="1" if no_wireless else "0",
-                       TEST_FAIL_SET="1" if fail_set else "0")
+                       TEST_FAIL_SET="1" if fail_set else "0", TEST_BOARD=board, TEST_TOPOLOGY=topology)
             if wifi_autoload is not None:
                 env["TEST_AUTOLOAD"] = wifi_autoload
             p = subprocess.run([self.sh, "-c", '. "$1"; ' + command, "sh", str(script)],
@@ -92,6 +95,20 @@ class WifiAutoloadTests(unittest.TestCase):
         self.assertNotIn("switch_to_trunk", calls)
         self.assertNotIn("switch_to_8021q", calls)
         self.assertIn("wireless.radio0.disabled=1", calls)
+
+    def test_ax23_without_dsa_topology_refuses_before_any_switch_helper(self):
+        source = DWMAC.read_text().replace("\r\n", "\n").replace("\t. /lib/nss/functions.sh", "\t:", 1)
+        for topology in ("", "vlan-trunk"):
+            with self.subTest(topology=topology):
+                calls, rc = self.run_init(init=DWMAC, enabled="1", board="tplink,archer-ax23-v2",
+                                          topology=topology, source_override=source,
+                                          expect_success=False)
+                self.assertEqual(rc, 1)
+                self.assertNotIn("switch_to", calls)
+                self.assertIn("refusing NSS takeover", calls)
+        calls, _ = self.run_init(init=DWMAC, enabled="1", board="tplink,archer-ax23-v2",
+                                 topology="dsa", source_override=source, expect_success=False)
+        self.assertIn("switch_to_8021q", calls)
 
     def test_pending_stage4a_defaults_fails_closed_in_both_service_variants(self):
         for init in (INIT, DWMAC):

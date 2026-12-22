@@ -169,6 +169,22 @@ json_cleanup() { :; }
         for key, value in expected.items():
             assert result.get(key) == value, (board, key, result.get(key), value)
 
+    # AX23 v2 with no switch driver bound: the script fails so it is retried,
+    # but Wi-Fi autoload is already off; the network is left alone. A config
+    # that already has a topology, and an admin's explicit 1, behave too.
+    def run_raw(state):
+        state_file = tmp / 'state.json'
+        state_file.write_text(json.dumps(state))
+        env = dict(os.environ, TEST_BOARD='tplink,archer-ax23-v2', UCI_STATE=str(state_file),
+                   PATH=str(tmp) + ':' + os.environ['PATH'])
+        done = subprocess.run([shell, str(tmp / 'defaults.sh')], env=env, capture_output=True, text=True)
+        return done.returncode, json.loads(state_file.read_text())
+    assert run_raw(b3000) == (1, dict(b3000, **{'nss.general.wifi_autoload': '0'}))
+    migrated = dict(b3000, **{'nss.general.topology': 'dsa'})
+    assert run_raw(migrated) == (0, dict(migrated, **{'nss.general.wifi_autoload': '0'}))
+    chosen = dict(migrated, **{'nss.general.wifi_autoload': '1'})
+    assert run_raw(chosen) == (0, chosen)
+
     # Fresh RA74: both CPU links, WAN on GMAC0, the wan conduit section follows.
     r = run('xiaomi,redmi-ax5400', ra74)
     check(r, {
@@ -452,7 +468,9 @@ json_cleanup() { :; }
                PATH=str(tmp) + ':' + os.environ['PATH'])
     done = subprocess.run([shell, str(tmp / 'defaults-dsa.sh')], env=env, capture_output=True, text=True)
     assert done.returncode != 0, ('AX23 without DSA must keep the script', done.returncode)
-    assert json.loads(state_file.read_text()) == b3000, 'AX23 without DSA must not touch uci'
+    # The one write on this path: Wi-Fi autoload off.
+    assert json.loads(state_file.read_text()) == dict(b3000, **{'nss.general.wifi_autoload': '0'}), \
+        'AX23 without DSA must not migrate the network'
     (tmp / 'mdio' / 'qca8k.off').rename(tmp / 'mdio' / 'qca8k')
     r = run_dsa('tplink,archer-ax23-v2', b3000)
     check(r, {'nss.general.topology': 'dsa'}, 'AX23 with rtl8365mb bound takes dsa')

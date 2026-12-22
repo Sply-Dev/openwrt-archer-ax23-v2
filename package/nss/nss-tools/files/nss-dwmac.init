@@ -280,6 +280,14 @@ start_service() {
 	. /lib/nss/functions.sh
 
 	topology="$(uci -q get nss.general.topology)"
+	# AX23 v2 is DSA only. Without that topology (the switch driver did not
+	# bind) switch_to_trunk() would default to qca8337 and insert qca8337-nss
+	# against whatever answers on this MDIO bus.
+	if [ "$(board_name)" = "tplink,archer-ax23-v2" ] && [ "$topology" != "dsa" ]; then
+		logger -p user.err -t nss "AX23 v2: no dsa topology (switch driver not bound?); refusing NSS takeover"
+		wifi_load 0
+		return 1
+	fi
 	if [ "$topology" = "dsa" ]; then
 		if ! switch_to_8021q; then
 			logger -p user.err -t nss "DSA tagger setup failed; refusing NSS takeover"

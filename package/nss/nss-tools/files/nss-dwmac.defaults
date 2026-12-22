@@ -331,6 +331,14 @@ nss_dwmac_board_defaults() {
 # topology but brings the package's enabled init back.
 [ -x /etc/init.d/qca-nss-drv ] && /etc/init.d/qca-nss-drv disable
 
+# AX23 v2: no ath11k at boot. It is loaded by hand after wired NSS has been
+# checked, so a failure there cannot turn into a reset loop (no UART). Before
+# every exit below: it has to hold when the switch driver has not bound too.
+if [ "$(board_name)" = tplink,archer-ax23-v2 ] && [ -z "$(uci -q get nss.general.wifi_autoload)" ]; then
+	uci set nss.general.wifi_autoload='0'
+	uci commit nss
+fi
+
 [ -n "$(uci -q get nss.general.topology)" ] && exit 0
 
 # C-3PO: a board whose switch is driven by qca8k, rtl8365mb or an8855 gets the dsa
@@ -378,11 +386,6 @@ if c3po_switch_bound; then
 			uci set nss.general.wifi_offload='1'
 			wifi_fw_memory_mode_2 || logger -t nss "topology dsa: a radio asks for ath11k-fw-memory-mode 1 in the DTS; Wi-Fi offload is on anyway (measured working on mode 1) - set nss.general.wifi_offload=0 if a radio misbehaves"
 		fi
-	fi
-	# AX23 v2: no ath11k at boot. It is loaded by hand after wired NSS has been
-	# checked, so a failure there cannot turn into a reset loop (no UART).
-	if [ "$(board_name)" = tplink,archer-ax23-v2 ] && [ -z "$(uci -q get nss.general.wifi_autoload)" ]; then
-		uci set nss.general.wifi_autoload='0'
 	fi
 	[ -n "$(uci -q get nss.general.fw_logbuf)" ] || uci set nss.general.fw_logbuf='256'
 	# board.d may split the DSA ports across both CPU links: the Redmi AX5400,
