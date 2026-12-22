@@ -35,7 +35,8 @@ uci() {
 }
 board_name() { echo "$T_BOARD"; }
 logger() { echo "log $*" >> "$CALLS"; }
-modprobe() { echo "modprobe $*" >> "$CALLS"; }
+modprobe() { echo "modprobe $*" >> "$CALLS"; [ "$1" != "$T_NOMOD" ]; }
+cat() { if [ "$T_ARM_FAILS" = 1 ] && [ "${1##*/}" = fw_mask ]; then echo 0x0; else command cat "$@"; fi; }
 insmod() { echo "insmod $*" >> "$CALLS"; }
 procd_open_instance() { echo "procd $*" >> "$CALLS"; }
 procd_set_param() { echo "param $*" >> "$CALLS"; }
@@ -65,6 +66,13 @@ class BootPaths(unittest.TestCase):
                 (port / "device").mkdir()
                 (port / "device/driver").symlink_to(root / "drv/rtl8365mb-mdio")
                 (root / "sys/class/net/eth0/upper_lan1").symlink_to(port)
+            glue = root / "sys/kernel/debug/qca-dwmac-nss"
+            if t.get("arm_fails"):  # every write to fw_mask fails, as when the glue refuses the port
+                glue.mkdir(parents=True)
+                (glue / "fw_mask").symlink_to("/dev/full")
+            if t.get("started"):
+                glue.mkdir(parents=True)
+                (glue / "status").write_text("phys_if 1: started dev=eth0 fw_link=up\n")
             attempts = root / "etc/nss/takeover-attempts"
             if "attempts" in t:
                 attempts.write_text(t["attempts"])
@@ -75,7 +83,8 @@ class BootPaths(unittest.TestCase):
             text = re.sub(r"(?<![\w./}])/(sys|etc|tmp|proc)/", rf"{root}/\1/", text)
             env = dict(os.environ, CALLS=str(calls), T_BOARD=board, T_TOPOLOGY=t.get("topology", "dsa"),
                        T_AUTOLOAD=t.get("autoload", ""), T_OFFLOAD=t.get("offload", "0"),
-                       T_ACTIVATION=t.get("activation", ""), T_ENABLED=t.get("enabled", "1"))
+                       T_ACTIVATION=t.get("activation", ""), T_ENABLED=t.get("enabled", "1"),
+                       T_NOMOD=t.get("nomod", ""), T_ARM_FAILS="1" if t.get("arm_fails") else "")
             (root / "s.sh").write_text(text)
             r = subprocess.run(SHELL + [str(root / "s.sh")], text=True, capture_output=True, env=env, timeout=30)
             self.count = attempts.read_text().strip() if attempts.exists() else None
@@ -90,6 +99,13 @@ class BootPaths(unittest.TestCase):
         cut = text.index("# The core is up: now ath11k can register wifili")
         # poll once instead of waiting
         return self.run_script(re.sub(r"poll_until \d+", "poll_until 1", text[:cut]), **t)
+
+    def up_until_best_effort(self, **t):
+        # Everything that still runs under set -e, on a board whose firmware started.
+        text = UP.read_text(encoding="utf-8")
+        cut = text.index("# Everything below is best-effort")
+        return self.run_script(re.sub(r"poll_until \d+", "poll_until 1", text[:cut]) + "\necho REACHED-ECM-SECTION\n",
+                               started=True, **t)
 
     def assertNoWifi(self, calls):
         self.assertNotIn("modprobe ath11k", calls)
@@ -140,6 +156,24 @@ class BootPaths(unittest.TestCase):
     def test_up_default_wired_boot_never_loads_wifi(self):
         _, calls = self.up_until_firmware_check(conduit=True, autoload="0", offload="0")
         self.assertNoWifi(calls)
+
+    # --- set -e must not end nss-dwmac-up without a word ---
+    def test_up_reports_a_refused_arm_and_loads_deferred_wifi(self):
+        r, calls = self.up_until_firmware_check(conduit=True, offload="1", arm_fails=True)
+        self.assertIn("firmware takeover failed", r.stdout)
+        self.assertIn("modprobe ath11k_ahb", calls)
+
+    def test_up_control_started_firmware_reaches_ecm(self):
+        r, calls = self.up_until_best_effort(conduit=True, autoload="0")
+        self.assertIn("REACHED-ECM-SECTION", r.stdout, r.stderr)
+        self.assertIn("modprobe qca-nss-vlan", calls)
+        self.assertNotIn("qca-nss-vlan did not load", r.stdout)
+
+    def test_up_survives_and_reports_a_missing_vlan_manager(self):
+        r, calls = self.up_until_best_effort(conduit=True, autoload="0", nomod="qca-nss-vlan")
+        self.assertIn("REACHED-ECM-SECTION", r.stdout, r.stderr)
+        self.assertIn("qca-nss-vlan did not load", r.stdout)
+        self.assertIn("modprobe qca-dsa-nss", calls)
 
 
 if __name__ == "__main__":

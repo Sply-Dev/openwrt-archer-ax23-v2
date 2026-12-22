@@ -75,7 +75,9 @@ if [ "$(cat $FWM 2>/dev/null)" = "0x0" ]; then
     echo "topology dsa: fw_mask $MASK from the board (conduit ${NSS_CONDUIT:-none} = phys_if ${NSS_CONDUIT_IF:--}, GMACs $(nss_gmac_netdevs | tr '\n' ' '))"
   fi
   [ -n "$MASK" ] || MASK=0x2
-  echo "$MASK" > $FWM 2>/dev/null
+  # The glue refuses the write when a port cannot be armed; under set -e that
+  # must still reach the "firmware takeover failed" fallback below.
+  echo "$MASK" > $FWM 2>/dev/null || echo "WARN: the glue refused fw_mask $MASK"
 fi
 
 # Wi-Fi offload is loaded from here, not from the service, because ath11k
@@ -407,7 +409,7 @@ fi
 # takeover just created. Loaded any earlier, that lookup fails silently,
 # the VLANs stay host-only and the firmware drops all tagged ingress
 # (measured: E126 vs the working E128 flow).
-modprobe qca-nss-vlan 2>/dev/null
+modprobe qca-nss-vlan 2>/dev/null || echo "WARN: qca-nss-vlan did not load - VLAN interfaces stay without NSS interface numbers"
 
 # The PPPoE manager registers each PPPoE session with the firmware as it
 # comes up; ECM then finds an NSS interface number for pppoe-wan and writes
