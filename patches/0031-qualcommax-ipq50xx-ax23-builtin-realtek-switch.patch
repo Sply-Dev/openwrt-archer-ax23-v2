@@ -1,0 +1,29 @@
+Subject: [PATCH] qualcommax: ipq50xx: build the AX23 v2 Realtek switch driver in
+
+Without these the image built from the port has no RTL8365MB switch
+driver. PL011 is built in so the same kernel prints on a QEMU virt boot.
+Also turn off the PHY LED trigger and Realtek PHY hwmon.
+---
+diff --git a/target/linux/qualcommax/config-6.18 b/target/linux/qualcommax/config-6.18
+index 145d9f7..ca90a90 100644
+--- a/target/linux/qualcommax/config-6.18
++++ b/target/linux/qualcommax/config-6.18
+@@ -660,3 +660,8 @@ CONFIG_ZSTD_COMMON=y
+ CONFIG_ZSTD_COMPRESS=y
+ CONFIG_ZSTD_DECOMPRESS=y
+ CONFIG_NF_CONNTRACK_DSCPREMARK_EXT=y
++CONFIG_NET_DSA_REALTEK=y
++CONFIG_NET_DSA_REALTEK_MDIO=y
++CONFIG_NET_DSA_REALTEK_RTL8365MB=y
++CONFIG_SERIAL_AMBA_PL011=y
++CONFIG_SERIAL_AMBA_PL011_CONSOLE=y
+diff --git a/target/linux/qualcommax/ipq50xx/config-default b/target/linux/qualcommax/ipq50xx/config-default
+index ebb81b9..7d04727 100644
+--- a/target/linux/qualcommax/ipq50xx/config-default
++++ b/target/linux/qualcommax/ipq50xx/config-default
+@@ -28,3 +28,5 @@ CONFIG_STMMAC_ETH=y
+ CONFIG_STMMAC_PLATFORM=y
+ CONFIG_NET_DSA_TAG_RTL8365MB_8021Q=y
+ CONFIG_PANIC_TIMEOUT=1
++CONFIG_LED_TRIGGER_PHY=n
++CONFIG_REALTEK_PHY_HWMON=n
