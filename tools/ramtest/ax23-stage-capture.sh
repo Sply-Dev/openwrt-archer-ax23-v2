@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
-# Passive, stage-aware AX23/AX21 RAM-test evidence collector.
+# Passive, stage-aware AX23/AX21 evidence collector for RAM-test and NAND boots.
 # It never starts/stops services, loads modules, changes UCI, writes flash,
 # changes radio state, or stores evidence on the router. Capture stdout on the
 # operator PC. AX23_STAGE_ROOT exists only for isolated host fixtures.
@@ -13,14 +13,30 @@ UNKNOWNS=0
 NOTES=0
 
 p() { printf '%s%s' "$ROOT" "$1"; }
-pass() { echo "PASS: $*"; }
-fail() { echo "FAIL: $*"; FAILS=$((FAILS + 1)); }
-unknown() { echo "UNKNOWN: $*"; UNKNOWNS=$((UNKNOWNS + 1)); }
-note() { echo "NOT APPLICABLE: $*"; NOTES=$((NOTES + 1)); }
+CHECKS=''
+M1=''
+M2=''
+jstr() { printf '%s' "$1" | tr '\t\n' '  ' | tr -cd ' -~' | sed 's/[\\"]/\\&/g'; }
+record() { CHECKS="$CHECKS${CHECKS:+,}{\"status\":\"$1\",\"message\":\"$(jstr "$2")\"}"; }
+pass() { echo "PASS: $*"; record PASS "$*"; }
+fail() { echo "FAIL: $*"; FAILS=$((FAILS + 1)); record FAIL "$*"; }
+unknown() { echo "UNKNOWN: $*"; UNKNOWNS=$((UNKNOWNS + 1)); record UNKNOWN "$*"; }
+note() { echo "NOT APPLICABLE: $*"; NOTES=$((NOTES + 1)); record NOT_APPLICABLE "$*"; }
 need() { [ -r "$(p "$1")" ]; }
 readval() { cat "$(p "$1")" 2>/dev/null; }
 
+# One JSON object on the line before STAGE RESULT. m1/m2 are set only by the stage that
+# measured them on this boot; operator-supplied values are never repeated there.
+json_result() {
+	printf 'JSON: {"schema":1,"stage":"%s","phase":"%s","utc":"%s","evidence_class":"%s","board":"%s","revision":"%s","hardware":"%s","image_sha256":"%s","result":"%s","fails":%d,"unknowns":%d,"measured_m1_kib":%s,"measured_m2_kib":%s,"checks":[%s]}\n' \
+		"$STAGE" "$PHASE" "$(jstr "$TS")" "$CLASS" "$(jstr "$BOARD")" "$(jstr "$RELEASE")" "$(jstr "${AX23_HARDWARE_REVISION:-}")" \
+		"$(jstr "$IMAGE_SHA")" "$1" "$FAILS" "$UNKNOWNS" "${M1:-null}" "${M2:-null}" "$CHECKS"
+}
+
 status_result() {
+	if [ "$FAILS" -gt 0 ]; then json_result FAIL
+	elif [ "$UNKNOWNS" -gt 0 ]; then json_result UNKNOWN
+	else json_result PASS; fi
 	if [ "$FAILS" -gt 0 ]; then
 		echo "STAGE RESULT: FAIL (stop; do not proceed)"
 		exit 1
@@ -40,7 +56,8 @@ Usage: ax23-stage-capture.sh A|B|C|D|E|F|G|H|I|J [before|after]
 Set AX23_TEST_IMAGE_SHA256 and AX23_HARDWARE_REVISION on the operator PC.
 Stages E-H also require the directly captured M1 values copied into
 AX23_M1_KIB, AX23_M1_IMAGE_SHA256, AX23_M1_HARDWARE_REVISION, and
-AX23_M1_CAPTURED_UTC. Stage I additionally requires the corresponding M2
+AX23_M1_CAPTURED_UTC, and the evidence class Stage D printed (RAM or NAND) in
+AX23_M1_EVIDENCE_CLASS. Stage I additionally requires the corresponding M2
 values. No stage is automatically advanced or activated.
 EOF
 }
@@ -67,6 +84,22 @@ case "$IMAGE_SHA" in
 	*) [ "${#IMAGE_SHA}" -eq 64 ] && pass "image SHA-256 recorded: $IMAGE_SHA" || unknown "image SHA-256 must contain 64 hex digits" ;;
 esac
 [ -n "${AX23_HARDWARE_REVISION:-}" ] && pass "hardware revision recorded" || unknown "record the physical hardware revision/family without serial or MAC data"
+
+# Where this boot runs from decides what it can prove. A NAND boot never counts as
+# Stage 4a RAM evidence, and the two never mix within one stage sequence.
+evidence_class() {
+	local t marker=0
+	[ -e "$(p /proc/device-tree/ax23,ram-test-read-only)" ] && marker=1
+	t=$(awk '$2=="/" {t=$3} END {print t}' "$(p /proc/mounts)" 2>/dev/null)
+	case "$marker:$t" in
+	1:rootfs|1:tmpfs|1:ramfs) echo RAM ;;
+	0:overlay) grep -q '^[^ ]* /rom squashfs ' "$(p /proc/mounts)" 2>/dev/null && echo NAND || echo UNKNOWN ;;
+	*) echo UNKNOWN ;;
+	esac
+}
+CLASS=$(evidence_class)
+echo "evidence_class: $CLASS"
+[ "$CLASS" != UNKNOWN ] || unknown "neither a RAM-test boot (DT marker + RAM root) nor a NAND boot (overlay on squashfs, no marker)"
 
 module_loaded() {
 	grep -q "^$1 " "$(p /proc/modules)" 2>/dev/null
@@ -103,8 +136,14 @@ wireless_module_absent() {
 }
 full_wired_gate() {
 	local out pbuf manual
-	manual=$(cfg_get nss.general.manual_activation) || { unknown "cannot read Stage 4a manual-activation state"; manual=''; }
-	[ "$manual" = 0 ] && pass "manual gate explicitly cleared in volatile UCI for this test boot" || fail "manual gate must be explicitly 0 for wired NSS start (got ${manual:-unset})"
+	if [ "$CLASS" = NAND ]; then
+		# A normal NAND boot starts wired NSS itself; only an active manual gate is wrong.
+		manual=$(cfg_get nss.general.manual_activation) || manual=''
+		[ "$manual" != 1 ] && pass "manual gate not active on this NAND boot" || fail "manual_activation=1: wired NSS did not start on this boot"
+	else
+		manual=$(cfg_get nss.general.manual_activation) || { unknown "cannot read Stage 4a manual-activation state"; manual=''; }
+		[ "$manual" = 0 ] && pass "manual gate explicitly cleared in volatile UCI for this test boot" || fail "manual gate must be explicitly 0 for wired NSS start (got ${manual:-unset})"
+	fi
 	if ! out=$(run_nss_status); then
 		fail "nss-status unavailable; full NSS/ECM plane cannot be verified"
 		return
@@ -116,15 +155,28 @@ full_wired_gate() {
 	printf '%s\n' "$out" | grep -Eq '^  ECM: +loaded=1,' || fail "ECM is not loaded"
 	printf '%s\n' "$out" | grep -Eq '^  verdict: +OFFLOAD ACTIVE$' || fail "nss-status does not report OFFLOAD ACTIVE"
 	printf '%s\n' "$out" | grep -q '^  DSA nodes:' || fail "VLAN/DSA NSS nodes are not visible; verify NSS start followed by network restart"
-	# qca-nss-pbuf writes extra_pbuf_core0 only after ath11k has loaded with
-	# nss_offload=1. Before ath11k (wifi_offload=0) the Wi-Fi pbuf extension
-	# is expected to be 0; a nonzero value means Wi-Fi NSS state was applied.
-	pbuf=$(readval /proc/sys/dev/nss/n2hcfg/extra_pbuf_core0)
-	case "$pbuf" in
-		''|*[!0-9]*) unknown "extra_pbuf_core0 unavailable; Wi-Fi pbuf extension state is unknown" ;;
-		0) pass "extra_pbuf_core0=0: Wi-Fi pbuf extension not applied, as expected before ath11k with wifi_offload=0" ;;
-		*) fail "extra_pbuf_core0=$pbuf: the Wi-Fi pbuf extension is applied, which qca-nss-pbuf does only for ath11k nss_offload=1" ;;
-	esac
+	pbuf_gate
+}
+# Which pools are right depends on the init the running image ships. The
+# single-owner init (006a42f) sizes them on the wired plane too; without an init,
+# or with the older one, they stay at the firmware default until Wi-Fi NSS.
+pbuf_gate() {
+	local d=/proc/sys/dev/nss/n2hcfg init extra high wifi
+	init=$(p /etc/init.d/qca-nss-pbuf)
+	extra=$(readval $d/extra_pbuf_core0)
+	case "$extra" in ''|*[!0-9]*) unknown "extra_pbuf_core0 unavailable; packet-buffer pool state is unknown"; return;; esac
+	if grep -q 'AX23-pbuf: writes-complete wifi=unchanged' "$init" 2>/dev/null; then
+		high=$(readval $d/n2h_high_water_core0); wifi=$(readval $d/n2h_wifi_pool_buf)
+		if [ "$extra:$high:$wifi" = 802816:16336:0 ]; then
+			pass "single-owner pbuf init: extra=802816 high_water=16336 wifi_pool=0"
+		else
+			fail "single-owner pbuf init present but the pools read extra=$extra high_water=${high:-unreadable} wifi_pool=${wifi:-unreadable} (want 802816/16336/0)"
+		fi
+	elif [ "$extra" = 0 ]; then
+		pass "extra_pbuf_core0=0: this image has no single-owner pbuf init, pools at the firmware default"
+	else
+		fail "extra_pbuf_core0=$extra without a single-owner pbuf init: the Wi-Fi pbuf extension was applied"
+	fi
 }
 flow_ownership_gate() {
 	local sw hw out nftbin
@@ -147,15 +199,18 @@ read_mem_kib() {
 	awk '/^MemAvailable:/ {print $2; exit}' "$(p /proc/meminfo)" 2>/dev/null
 }
 metadata_match_m1() {
-	local m1sha m1hw
+	local m1sha m1hw total
 	case "${AX23_M1_KIB:-}" in ''|*[!0-9]*) unknown "provide directly measured AX23_M1_KIB from Stage D"; return 1;; esac
 	[ "$AX23_M1_KIB" -ge 37888 ] || { fail "recorded M1 is below the unchanged 37 MiB gate"; return 1; }
+	total=$(awk '/^MemTotal:/ {print $2; exit}' "$(p /proc/meminfo)" 2>/dev/null)
+	[ "$AX23_M1_KIB" -lt "${total:-0}" ] || { fail "recorded M1 is not below MemTotal (${total:-unreadable}); it cannot have been measured here"; return 1; }
+	[ "$CLASS" != UNKNOWN ] && [ "${AX23_M1_EVIDENCE_CLASS:-}" = "$CLASS" ] || { fail "M1 evidence class '${AX23_M1_EVIDENCE_CLASS:-unset}' does not match this $CLASS boot"; return 1; }
 	m1sha=$(printf '%s' "${AX23_M1_IMAGE_SHA256:-}" | tr '[:upper:]' '[:lower:]')
 	[ "$m1sha" = "$IMAGE_SHA" ] || { fail "M1 image SHA does not match this running image"; return 1; }
 	m1hw=${AX23_M1_HARDWARE_REVISION:-}
 	[ -n "$m1hw" ] && [ "$m1hw" = "${AX23_HARDWARE_REVISION:-}" ] || { fail "M1 hardware revision does not match this device"; return 1; }
 	[ -n "${AX23_M1_CAPTURED_UTC:-}" ] || { unknown "record M1 capture UTC timestamp"; return 1; }
-	pass "direct M1 record matches image and hardware; M1=${AX23_M1_KIB} kB at ${AX23_M1_CAPTURED_UTC}"
+	pass "operator-supplied M1 record matches image, hardware and evidence class (not re-measured here); M1=${AX23_M1_KIB} kB at ${AX23_M1_CAPTURED_UTC}"
 }
 ath11k_param() {
 	readval "/sys/module/ath11k/parameters/$1" | tr -d '\r\n'
@@ -311,9 +366,39 @@ ubi_mount_gate() {
 	[ "$bad" -eq 0 ]
 }
 
+# NAND baseline: what is running, from which slot, and that nothing started Wi-Fi.
+# It reads flash state and says nothing about flash protection: this boot can write.
+nand_baseline() {
+	local d m name slot='' n=0 idx
+	for d in "$(p /sys/class/ubi)"/ubi*; do
+		m=$(cat "$d/mtd_num" 2>/dev/null); is_dec "$m" || continue
+		name=$(cat "$(p "/sys/class/mtd/mtd$m/name")" 2>/dev/null)
+		case "$name" in rootfs|rootfs_1) slot=$name; n=$((n + 1));; esac
+	done
+	[ "$n" -eq 1 ] && pass "running slot: $slot (the only A/B slot attached to UBI)" || fail "expected one attached A/B slot, found $n; the running slot is ambiguous"
+	idx=$("$(p /usr/sbin/fw_printenv)" -n tp_boot_idx 2>/dev/null) || idx=''
+	case "$idx:$slot" in
+		0:rootfs|1:rootfs_1) pass "tp_boot_idx=$idx selects the running slot";;
+		:*) unknown "tp_boot_idx could not be read";;
+		*) fail "tp_boot_idx=$idx does not select the running slot ${slot:-unknown} (U-Boot fell back, or the slot was changed)";;
+	esac
+	[ "$(cfg_get nss.general.topology)" = dsa ] && pass "topology=dsa saved: the switch had bound on first boot" || fail "nss.general.topology is not dsa"
+	[ "$(cfg_get nss.general.wifi_autoload)" = 0 ] && pass "wifi_autoload=0" || fail "wifi_autoload is not 0; ath11k loads on the next boot"
+	for d in zz-stage4a-manual 99-nss-topology; do
+		[ ! -e "$(p "/etc/uci-defaults/$d")" ] && pass "$d is not pending" || fail "$d is still pending (it failed, or never ran)"
+	done
+	[ ! -e "$(p /etc/nss/wifi-stage4a-gates)" ] && pass "no Stage 4a gate record on this NAND boot" || fail "a Stage 4a gate record exists; it must come from RAM-boot evidence, not from this image"
+	n=$(readval /etc/nss/takeover-attempts); is_dec "$n" || n=0
+	[ "$n" -lt 3 ] && pass "NSS start record is below the loop limit ($n)" || fail "the NSS reset-loop guard has tripped ($n)"
+	if [ -e "$(p /etc/ax23-boot-confirmed)" ]; then echo "watchdog: this slot is confirmed, so the watchdog is NOT armed for the next boot"
+	else echo "watchdog: this slot is not confirmed yet"; fi
+	note "MTD/UBI read-only checks: this is an installed image, flash is writable"
+}
+
 case "$STAGE" in
 A)
 	pre=1
+	if [ "$CLASS" = NAND ]; then nand_baseline; else
 	root_gate || pre=0
 	marker_gate || pre=0
 	[ ! -e "$(p /etc/uci-defaults/zz-stage4a-manual)" ] && pass "Stage 4a UCI-default script completed and was removed" || fail "Stage 4a UCI-default script is still pending; fail-closed manual gate must remain"
@@ -321,18 +406,21 @@ A)
 	cmdline_gate || pre=0
 	ubi_gate "$pre" || :
 	ubi_mount_gate || :
-	echo "NOTE: only data (kernel auto-attach) and tp_data (preinit) may be attached, each with ro_mode=1 on a read-only MTD. This tool never attaches or detaches UBI."
-	wireless_module_absent && pass "ath11k modules not loaded at initial read-only stage" || fail "ath11k already loaded; initial baseline is no longer valid"
 	[ "$(cfg_get nss.general.manual_activation 2>/dev/null || true)" = 1 ] && pass "manual NSS activation gate configured" || fail "manual NSS activation gate is not 1"
-	[ "$(cfg_get nss.general.wifi_offload 2>/dev/null || true)" = 0 ] && pass "Wi-Fi NSS configured disabled" || fail "wifi_offload is not explicitly 0"
 	echo "NOTE: Linux MTD read-only flags do not verify stock bootloader TFTP/RAM behavior or persistent environment writes."
+	echo "NOTE: only data (kernel auto-attach) and tp_data (preinit) may be attached, each with ro_mode=1 on a read-only MTD. This tool never attaches or detaches UBI."
+	fi
+	wireless_module_absent && pass "ath11k modules not loaded at initial read-only stage" || fail "ath11k already loaded; initial baseline is no longer valid"
+	[ "$(cfg_get nss.general.wifi_offload 2>/dev/null || true)" = 0 ] && pass "Wi-Fi NSS configured disabled" || fail "wifi_offload is not explicitly 0"
 	;;
 B)
+	if [ "$CLASS" != NAND ]; then
 	echo "operator prerequisite (separate volatile action; console access required):"
 	echo "  uci -q set nss.general.manual_activation='0'   # do not commit"
 	echo "  /etc/init.d/nss start                        # NSS DSA takeover may interrupt Ethernet"
 	echo "  /etc/init.d/network restart                 # rebuild VLAN/DSA interfaces after takeover"
 	echo "Run those commands only after Stage A PASS and with a recovery console. This tool runs none of them."
+	fi
 	full_wired_gate
 	echo "NOTE: network-restart history is not inferable; active VLAN/DSA nodes and ECM are the current-state evidence."
 	;;
@@ -348,8 +436,8 @@ D)
 	[ "$(cfg_get nss.general.wifi_offload 2>/dev/null || true)" = 0 ] && pass "wifi_offload remains disabled for M1" || fail "wifi_offload must remain 0 for M1"
 	if [ "$FAILS" -eq 0 ] && [ "$UNKNOWNS" -eq 0 ]; then
 		M1=$(read_mem_kib)
-		case "$M1" in ''|*[!0-9]*) unknown "MemAvailable could not be read";;
-			*) echo "DIRECT M1: MemAvailable=${M1} kB image_sha256=$IMAGE_SHA hardware=${AX23_HARDWARE_REVISION} utc=$TS"
+		case "$M1" in ''|*[!0-9]*) M1=''; M2=''; unknown "MemAvailable could not be read";;
+			*) echo "DIRECT M1: MemAvailable=${M1} kB evidence_class=$CLASS image_sha256=$IMAGE_SHA hardware=${AX23_HARDWARE_REVISION} utc=$TS"
 			   [ "$M1" -ge 37888 ] && pass "M1 meets the unchanged 37 MiB gate" || fail "M1 below 37 MiB; stop before ath11k";; esac
 	else
 		fail "M1 withheld because full wired/ECM/pbuf/flow-ownership prerequisites failed"
@@ -416,8 +504,8 @@ H)
 	[ "$offload" = 0 ] && pass "runtime ath11k nss_offload=0" || fail "runtime nss_offload must be 0 (got ${offload:-unavailable})"
 	if [ "$FAILS" -eq 0 ] && [ "$UNKNOWNS" -eq 0 ]; then
 		M2=$(read_mem_kib)
-		case "$M2" in ''|*[!0-9]*) unknown "MemAvailable could not be read";;
-			*) echo "DIRECT M2: MemAvailable=${M2} kB image_sha256=$IMAGE_SHA hardware=${AX23_HARDWARE_REVISION} utc=$TS"
+		case "$M2" in ''|*[!0-9]*) M1=''; M2=''; unknown "MemAvailable could not be read";;
+			*) echo "DIRECT M2: MemAvailable=${M2} kB evidence_class=$CLASS image_sha256=$IMAGE_SHA hardware=${AX23_HARDWARE_REVISION} utc=$TS"
 			   [ "$M2" -ge 16384 ] && pass "M2 meets the unchanged 16 MiB diagnostic gate" || fail "M2 below 16 MiB; stop before any Wi-Fi NSS activation";; esac
 	fi
 	echo "NOTE: M2 diagnostic threshold is not a production Wi-Fi NSS RAM guarantee."

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Sanitized workflow tests for the passive AX23 staged RAM-test collector."""
+"""Sanitized workflow tests for the passive AX23 staged evidence collector."""
 
+import json
 import os
 import subprocess
 import tempfile
@@ -132,6 +133,7 @@ class StageCaptureTests(unittest.TestCase):
             "AX23_M1_IMAGE_SHA256": IMAGE,
             "AX23_M1_HARDWARE_REVISION": "AX23-EU-V2-family-C",
             "AX23_M1_CAPTURED_UTC": "2026-12-10T12:00:00Z",
+            "AX23_M1_EVIDENCE_CLASS": "RAM",
         }
 
     def test_A_passes_read_only_boot_without_requiring_phy(self):
@@ -356,7 +358,7 @@ class StageCaptureTests(unittest.TestCase):
         r = self.run_stage("D")
         self.assertEqual(r.returncode, 1)
         self.assertNotIn("DIRECT M1:", r.stdout)
-        self.assertIn("Wi-Fi pbuf extension is applied", r.stdout)
+        self.assertIn("Wi-Fi pbuf extension was applied", r.stdout)
 
     def test_D_withholds_M1_when_pbuf_state_is_unreadable(self):
         self.write_uci(manual="0")
@@ -429,7 +431,7 @@ class StageCaptureTests(unittest.TestCase):
         (self.root / "sys/module/ath11k/parameters/nss_offload").write_text("0\n")
         r = self.run_stage("H", extra=self.m1_env())
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        (self.root / "proc/meminfo").write_text("MemAvailable: 15000 kB\n")
+        (self.root / "proc/meminfo").write_text("MemTotal: 250000 kB\nMemAvailable: 15000 kB\n")
         r = self.run_stage("H", extra=self.m1_env())
         self.assertEqual(r.returncode, 1)
         self.assertIn("below 16 MiB", r.stdout)
@@ -453,6 +455,121 @@ class StageCaptureTests(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn("counters are cumulative", r.stdout)
         self.assertIn("compare the before/after captures", r.stdout)
+
+    # --- single-owner pbuf init: the running image decides what is right ---
+    def write_pools(self, extra="802816", high="16336", wifi="0", init=True):
+        d = self.root / "proc/sys/dev/nss/n2hcfg"
+        for name, value in (("extra_pbuf_core0", extra), ("n2h_high_water_core0", high), ("n2h_wifi_pool_buf", wifi)):
+            (d / name).write_text(value + "\n")
+        if init:
+            (self.root / "etc/init.d").mkdir(exist_ok=True)
+            (self.root / "etc/init.d/qca-nss-pbuf").write_text("echo 'AX23-pbuf: writes-complete wifi=unchanged'\n")
+
+    def test_D_accepts_single_owner_pools_on_the_wired_plane(self):
+        self.write_uci(manual="0")
+        self.write_pools()
+        r = self.run_stage("D")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("single-owner pbuf init: extra=802816", r.stdout)
+
+    def test_D_rejects_single_owner_image_with_unsized_or_wrong_pools(self):
+        for kw in (dict(extra="0"), dict(extra="800000"), dict(high="8192"), dict(wifi="8192"), dict(high="")):
+            with self.subTest(**kw):
+                self.reset()
+                self.write_uci(manual="0")
+                self.write_pools(**kw)
+                r = self.run_stage("D")
+                self.assertEqual(r.returncode, 1)
+                self.assertNotIn("DIRECT M1:", r.stdout)
+
+    # --- NAND boots --------------------------------------------------------
+    def make_nand(self, slot=11, idx="0", topology="dsa", autoload="0", offload="0", manual=None):
+        (self.root / "proc/device-tree/ax23,ram-test-read-only").unlink()
+        (self.root / "proc/mounts").write_text(
+            "/dev/root /rom squashfs ro,relatime 0 0\n/dev/ubi0_2 /overlay ubifs rw,noatime 0 0\n"
+            "overlayfs:/overlay / overlay rw,noatime 0 0\n")
+        self.add_ubi(0, slot, ro="0", volumes=(0, 1, 2))
+        (self.root / "sys/class/mtd" / f"mtd{slot}" / "flags").write_text("0x400\n")
+        values = {"nss.general.topology": topology, "nss.general.wifi_autoload": autoload,
+                  "nss.general.wifi_offload": offload, "nss.general.manual_activation": manual,
+                  "firewall.@defaults[0].flow_offloading": "0", "firewall.@defaults[0].flow_offloading_hw": "0"}
+        uci = self.root / "sbin/uci"
+        uci.write_text('#!/bin/sh\ncase "$3" in\n' + "".join(
+            f"'{k}') echo '{v}' ;;\n" for k, v in values.items() if v is not None) + "*) exit 1 ;;\nesac\n")
+        env = self.root / "usr/sbin/fw_printenv"
+        env.write_text(f"#!/bin/sh\necho {idx}\n")
+        env.chmod(0o755)
+
+    def test_A_nand_baseline_passes_and_is_labelled_nand(self):
+        for slot, idx, name in ((11, "0", "rootfs"), (12, "1", "rootfs_1")):
+            with self.subTest(slot=name):
+                self.reset()
+                self.make_nand(slot, idx)
+                r = self.assertStageA(True, "evidence_class: NAND", f"running slot: {name} ", "flash is writable")
+                self.assertNotIn("RAM-test DT marker present", r.stdout)
+
+    def test_A_nand_baseline_rejects_unsafe_states(self):
+        cases = (
+            (dict(idx="1"), None, "does not select the running slot"),
+            (dict(autoload="1"), None, "wifi_autoload is not 0"),
+            (dict(topology=""), None, "topology is not dsa"),
+            (dict(offload="1"), None, "wifi_offload is not explicitly 0"),
+            ({}, "etc/uci-defaults/99-nss-topology", "99-nss-topology is still pending"),
+            ({}, "etc/uci-defaults/zz-stage4a-manual", "zz-stage4a-manual is still pending"),
+            ({}, "etc/nss/wifi-stage4a-gates", "a Stage 4a gate record exists"),
+        )
+        for kw, extra, needle in cases:
+            with self.subTest(needle=needle):
+                self.reset()
+                self.make_nand(**kw)
+                if extra:
+                    (self.root / extra).parent.mkdir(parents=True, exist_ok=True)
+                    (self.root / extra).write_text("x\n")
+                self.assertStageA(False, needle)
+        self.reset()
+        self.make_nand()
+        (self.root / "proc/modules").write_text("ath11k_ahb 1 0 - Live 0\n")
+        self.assertStageA(False, "ath11k already loaded")
+        self.reset()
+        self.make_nand()
+        self.add_ubi(1, 12, ro="0")
+        self.assertStageA(False, "running slot is ambiguous")
+
+    def test_A_ram_marker_on_a_nand_root_is_unknown_and_never_passes(self):
+        self.make_nand()
+        (self.root / "proc/device-tree/ax23,ram-test-read-only").write_bytes(MARKER)
+        self.assertStageA(False, "evidence_class: UNKNOWN")
+
+    def test_nand_M1_is_measured_labelled_and_not_usable_as_ram_evidence(self):
+        self.make_nand()  # manual_activation is unset on a normal NAND boot
+        self.write_pools()
+        r = self.run_stage("D")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("DIRECT M1: MemAvailable=70000 kB evidence_class=NAND", r.stdout)
+        (self.root / "proc/modules").write_text("ath11k 123 0 - Live 0\n")
+        self.assertEqual(self.run_stage("E", extra=self.m1_env()).returncode, 1)  # class RAM
+        self.assertEqual(self.run_stage("E", extra=self.m1_env() | {"AX23_M1_EVIDENCE_CLASS": "NAND"}).returncode, 0)
+
+    def test_E_rejects_an_impossible_or_unclassified_M1(self):
+        (self.root / "proc/modules").write_text("ath11k 123 0 - Live 0\n")
+        for change in ({"AX23_M1_KIB": "250000"}, {"AX23_M1_EVIDENCE_CLASS": ""}):
+            r = self.run_stage("E", extra=self.m1_env() | change)
+            self.assertEqual(r.returncode, 1, r.stdout)
+
+    def test_json_line_matches_the_text_result(self):
+        self.write_uci(manual="0")
+        for hw, code, result, m1 in (('fam "C" \\ x', 0, "PASS", 70000), ("C", 1, "FAIL", None)):
+            if code:
+                (self.root / "proc/modules").write_text("ath11k 1 0 - Live 0\n")
+            r = self.run_stage("D", extra={"AX23_HARDWARE_REVISION": hw})
+            self.assertEqual(r.returncode, code, r.stdout)
+            line, = [l for l in r.stdout.splitlines() if l.startswith("JSON: ")]
+            j = json.loads(line[6:])
+            self.assertEqual((j["result"], j["measured_m1_kib"], j["measured_m2_kib"], j["evidence_class"], j["hardware"]),
+                             (result, m1, None, "RAM", hw))
+            self.assertEqual(j["fails"], sum(c["status"] == "FAIL" for c in j["checks"]))
+            self.assertEqual(len(j["checks"]), sum(l.startswith(("PASS: ", "FAIL: ", "UNKNOWN: ", "NOT APPLICABLE: "))
+                                                   for l in r.stdout.splitlines()))
 
 
 if __name__ == "__main__":

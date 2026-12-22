@@ -32,18 +32,35 @@ compare stages from the same boot.
 
 Stages E onward also require the directly captured M1 data to be copied into
 the command environment: `AX23_M1_KIB`, `AX23_M1_IMAGE_SHA256`,
-`AX23_M1_HARDWARE_REVISION`, and `AX23_M1_CAPTURED_UTC`. Stage I additionally
+`AX23_M1_HARDWARE_REVISION`, `AX23_M1_CAPTURED_UTC`, and `AX23_M1_EVIDENCE_CLASS`
+(`RAM` or `NAND`, as Stage D printed it). Stage I additionally
 requires `AX23_M2_KIB`, `AX23_M2_IMAGE_SHA256`,
 `AX23_M2_HARDWARE_REVISION`, and `AX23_M2_CAPTURED_UTC`. This explicit handoff
 prevents a value from a different image, device, or boot from satisfying a
 later gate. The evidence files remain on the PC.
+
+## RAM and NAND boots
+
+Every capture prints `evidence_class`. `RAM` needs the RAM-test DT marker and a
+RAM root; `NAND` needs an overlay on squashfs and no marker; anything else is
+`UNKNOWN` and never passes. M1 from one class is refused in the other. A NAND
+capture is same-unit NAND-image evidence and does not satisfy the Stage 4a RAM
+gate record.
+
+On a NAND boot, Stage A checks the running slot against `tp_boot_idx`, the saved
+`topology=dsa`, `wifi_autoload=0`, no pending NSS defaults, no gate record and no
+ath11k, and says whether the boot watchdog is armed for the next boot. It makes
+no claim about flash protection. Stages B-D accept an unset `manual_activation`.
+
+The line before `STAGE RESULT` is `JSON: {...}` with every check and, only in the
+stage that measured it, `measured_m1_kib` or `measured_m2_kib`.
 
 ## Stages and operator actions
 
 | Stage | What the capture verifies | Separate operator action, if any |
 | --- | --- | --- |
 | A | RAM root, the RAM-test DT marker, the exact 16 AX23 v2 MTD names with the Linux `MTD_WRITEABLE` flag clear, no `ubi.mtd=`/`ubi.block=` on the command line, only the expected read-only UBI attachments (`data`, `tp_data`), no writable UBI-backed mount or `ubiblock`, no ath11k module loaded, and manual NSS/Wi-Fi-offload defaults | Initial observation only. Do not continue if a partition is writable, or if any UBI evidence is unexpected, missing or malformed. Linux MTD flags do not establish stock bootloader TFTP, RAM execution, bootcount, or environment-write behavior. |
-| B | Live NSS 12.2 identity, advancing heartbeat, started firmware ports, VLAN/DSA NSS nodes, ECM loaded, active datapath verdict, Wi-Fi pbuf extension not yet applied (`extra_pbuf_core0=0`; qca-nss-pbuf sets it only after ath11k loads with `nss_offload=1`), and `manual_activation=0` for this boot | With UART/recovery console attached, explicitly clear only the volatile flag, start NSS, then restart networking. Never run `uci commit`. These commands can disrupt Ethernet; the tool only prints them. |
+| B | Live NSS 12.2 identity, advancing heartbeat, started firmware ports, VLAN/DSA NSS nodes, ECM loaded, active datapath verdict, packet-buffer pools as the running image's init defines them (single-owner init since `006a42f`: `802816/16336/0` on the wired plane too; no or older init: `extra_pbuf_core0=0`), and `manual_activation=0` for this boot | With UART/recovery console attached, explicitly clear only the volatile flag, start NSS, then restart networking. Never run `uci commit`. These commands can disrupt Ethernet; the tool only prints them. |
 | C | Software and hardware software-flow-offload UCI settings explicitly zero, and no current nft flowtable | Keep firewall/flowtable configuration fixed. Direct administrative nft changes can add a table after this snapshot; that unsupported operation remains outside this protection model. |
 | D | Rechecks B/C, verifies no ath11k/ath11k_ahb/ath11k_pci module is loaded, requires Wi-Fi NSS disabled, then directly reads pre-ath11k `MemAvailable` | This is M1. Proceed only at or above **37 MiB (37,888 kB)**. The tool withholds M1 if the wired plane or any prerequisite is incomplete. |
 | E | ath11k core loaded while `ath11k_ahb` has not probed; checks the recorded M1 is from this image and hardware | After D passes, operator runs `modprobe ath11k`. Tool does not load it. |
