@@ -1,0 +1,127 @@
+#!/bin/sh
+# Userspace boot watchdog for TP-Link Archer AX23 v2 (hybrid mode).
+#
+# PROVISIONAL TIMINGS: TIMEOUT=300s and GRACE_PERIOD=60s are conservative
+# defaults for initial hardware bring-up and must be recalibrated once real
+# boot duration (with dual-radio ath11k) is measured on physical hardware.
+#
+# STATE_FILE lives in /tmp (tmpfs / RAM-backed): it is volatile runtime
+# telemetry for `ax23-confirm-boot --status` only and intentionally does not
+# survive a reboot or kernel panic.
+#
+# CONFIRM_FILE lives in /etc (persistent UBIFS overlay on squashfs builds):
+# once confirmed (automatically or manually), the watchdog disarms across
+# subsequent reboots until a fresh flash or `ax23-confirm-boot --reset`.
+
+CONFIRM_FILE="${AX23_WD_CONFIRM_FILE:-/etc/ax23-boot-confirmed}"
+STATE_FILE="${AX23_WD_STATE_FILE:-/tmp/ax23-watchdog.state}"
+FW_ENV_CONFIG="${AX23_WD_FW_ENV_CONFIG:-/etc/fw_env.config}"
+
+TIMEOUT="${AX23_WD_TIMEOUT:-300}"
+GRACE_PERIOD="${AX23_WD_GRACE:-60}"
+STABLE_REQUIRED="${AX23_WD_STABLE:-30}"
+POLL_INTERVAL="${AX23_WD_POLL:-5}"
+MIN_MEM_KB="${AX23_WD_MIN_MEM_KB:-25600}"
+
+# Shield this watchdog process from the Linux OOM killer under ath11k pressure
+echo -1000 > /proc/$$/oom_score_adj 2>/dev/null || true
+
+log() {
+	logger -t ax23-watchdog "$1"
+}
+
+check_dropbear_listen() {
+	local tcp_files=""
+	pidof dropbear >/dev/null 2>&1 || return 1
+	[ -r /proc/net/tcp ] && tcp_files="$tcp_files /proc/net/tcp"
+	[ -r /proc/net/tcp6 ] && tcp_files="$tcp_files /proc/net/tcp6"
+	[ -n "$tcp_files" ] || return 1
+	# Port 22 = 0x0016, TCP_LISTEN = 0x0A
+	awk '$4 == "0A" && $2 ~ /:0016$/ { found=1 } END { exit !found }' $tcp_files 2>/dev/null
+}
+
+check_health() {
+	local mem_avail
+
+	# 1. LAN interface (br-lan) UP via ubus + jsonfilter
+	[ "$(ubus call network.interface.lan status 2>/dev/null | jsonfilter -e '@.up' 2>/dev/null)" = "true" ] || return 1
+
+	# 2. Dropbear (SSH) running and listening on TCP port 22
+	check_dropbear_listen || return 1
+
+	# 3. uhttpd / LuCI responding locally on HTTP (5s timeout)
+	uclient-fetch -q -T 5 -O /dev/null http://127.0.0.1/ 2>/dev/null || return 1
+
+	# 4. Minimum available RAM (>= 25 MiB)
+	mem_avail=$(awk '/^MemAvailable:/ { print $2 }' /proc/meminfo 2>/dev/null)
+	[ -n "$mem_avail" ] && [ "$mem_avail" -ge "$MIN_MEM_KB" ] || return 1
+
+	return 0
+}
+
+revert_boot_slot() {
+	local current previous
+
+	if [ ! -s "$FW_ENV_CONFIG" ]; then
+		log "ERROR: $FW_ENV_CONFIG missing or empty — aborting slot revert"
+		return 1
+	fi
+
+	current=$(fw_printenv -n tp_boot_idx 2>/dev/null)
+	case "$current" in
+		0) previous=1 ;;
+		1) previous=0 ;;
+		*)
+			log "ERROR: invalid tp_boot_idx ('$current') — aborting slot revert"
+			return 1
+			;;
+	esac
+
+	log "TIMEOUT (${TIMEOUT}s) without healthy/confirmed boot — reverting tp_boot_idx: $current -> $previous"
+	if fw_setenv tp_boot_idx "$previous"; then
+		sync
+		# Ignore shutdown signals ONLY after fw_setenv has succeeded so procd
+		# cannot kill us before the fallback `reboot -f` fires.
+		trap '' TERM HUP INT
+		reboot
+		sleep 10
+		reboot -f
+	else
+		log "ERROR: fw_setenv failed while writing tp_boot_idx=$previous"
+		return 1
+	fi
+}
+
+log "Started (timeout=${TIMEOUT}s, grace=${GRACE_PERIOD}s, stable=${STABLE_REQUIRED}s, min_mem=${MIN_MEM_KB}kB)"
+
+elapsed=0
+stable=0
+
+while [ "$elapsed" -lt "$TIMEOUT" ]; do
+	if [ -f "$CONFIRM_FILE" ]; then
+		log "Boot confirmed manually at ${elapsed}s — watchdog disarmed"
+		rm -f "$STATE_FILE"
+		exit 0
+	fi
+
+	if [ "$elapsed" -ge "$GRACE_PERIOD" ]; then
+		if check_health; then
+			stable=$((stable + POLL_INTERVAL))
+			if [ "$stable" -ge "$STABLE_REQUIRED" ]; then
+				date -u +"auto-confirmed at %Y-%m-%dT%H:%M:%SZ (elapsed=${elapsed}s)" > "$CONFIRM_FILE"
+				sync
+				log "Boot auto-confirmed (healthy for ${stable}s consecutive at ${elapsed}s) — watchdog disarmed"
+				rm -f "$STATE_FILE"
+				exit 0
+			fi
+		else
+			stable=0
+		fi
+	fi
+
+	printf "elapsed=%d timeout=%d stable=%d/%d\n" "$elapsed" "$TIMEOUT" "$stable" "$STABLE_REQUIRED" > "$STATE_FILE"
+	sleep "$POLL_INTERVAL"
+	elapsed=$((elapsed + POLL_INTERVAL))
+done
+
+revert_boot_slot

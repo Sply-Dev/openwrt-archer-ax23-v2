@@ -4,3 +4,10 @@
 # check_build_inputs.py packages/rootfs read this; add a line when a branch
 # change must be provably in the image. Only files, never whole trees.
 package/nss/nss-tools/files/nss-dwmac-up   usr/sbin/nss-dwmac-up
+package/nss/nss-tools/files/nss-wifi-experiment   usr/sbin/nss-wifi-experiment
+target/linux/qualcommax/ipq50xx/base-files/etc/init.d/ax23-boot-watchdog   etc/init.d/ax23-boot-watchdog
+target/linux/qualcommax/ipq50xx/base-files/usr/libexec/ax23-boot-watchdog   usr/libexec/ax23-boot-watchdog
+target/linux/qualcommax/ipq50xx/base-files/usr/sbin/ax23-confirm-boot   usr/sbin/ax23-confirm-boot
+package/nss/nss-tools/files/nss-dwmac.init   etc/init.d/nss
+package/nss/nss-tools/files/nss-dwmac.defaults   etc/uci-defaults/99-nss-topology
+package/nss/nss-tools/files/functions.sh   lib/nss/functions.sh

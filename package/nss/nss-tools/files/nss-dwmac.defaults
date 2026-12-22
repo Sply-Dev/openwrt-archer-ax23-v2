@@ -379,6 +379,11 @@ if c3po_switch_bound; then
 			wifi_fw_memory_mode_2 || logger -t nss "topology dsa: a radio asks for ath11k-fw-memory-mode 1 in the DTS; Wi-Fi offload is on anyway (measured working on mode 1) - set nss.general.wifi_offload=0 if a radio misbehaves"
 		fi
 	fi
+	# AX23 v2: no ath11k at boot. It is loaded by hand after wired NSS has been
+	# checked, so a failure there cannot turn into a reset loop (no UART).
+	if [ "$(board_name)" = tplink,archer-ax23-v2 ] && [ -z "$(uci -q get nss.general.wifi_autoload)" ]; then
+		uci set nss.general.wifi_autoload='0'
+	fi
 	[ -n "$(uci -q get nss.general.fw_logbuf)" ] || uci set nss.general.fw_logbuf='256'
 	# board.d may split the DSA ports across both CPU links: the Redmi AX5400,
 	# the Cudy P5, the CMCC PZ-L8 and the CR880x put lan1-3 on eth1 and the WAN

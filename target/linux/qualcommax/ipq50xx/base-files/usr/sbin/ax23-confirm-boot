@@ -1,0 +1,30 @@
+#!/bin/sh
+
+CONFIRM_FILE="${AX23_WD_CONFIRM_FILE:-/etc/ax23-boot-confirmed}"
+STATE_FILE="${AX23_WD_STATE_FILE:-/tmp/ax23-watchdog.state}"
+
+case "$1" in
+	--status)
+		if [ -f "$CONFIRM_FILE" ]; then
+			echo "Status: CONFIRMED ($(cat "$CONFIRM_FILE"))"
+		elif [ -f "$STATE_FILE" ]; then
+			echo "Status: ARMED ($(cat "$STATE_FILE"))"
+		else
+			echo "Status: INACTIVE (not confirmed, watchdog not running)"
+		fi
+		;;
+	--reset)
+		rm -f "$CONFIRM_FILE"
+		sync
+		echo "Confirmation cleared: watchdog will re-arm on next boot."
+		;;
+	"")
+		date -u +"manual-confirmed at %Y-%m-%dT%H:%M:%SZ" > "$CONFIRM_FILE"
+		sync
+		echo "Boot manually confirmed at $CONFIRM_FILE."
+		;;
+	*)
+		echo "Usage: ax23-confirm-boot [--status|--reset]"
+		exit 1
+		;;
+esac

@@ -32,6 +32,12 @@ for patch in "$port"/patches/00*.patch; do
 	git apply --ignore-space-change "$patch"
 done
 
+# Userspace boot watchdog: reverts tp_boot_idx if the boot never gets healthy.
+if [[ -d "$port/target/linux/qualcommax/ipq50xx/base-files" ]]; then
+	mkdir -p target/linux/qualcommax/ipq50xx/base-files
+	cp -R "$port"/target/linux/qualcommax/ipq50xx/base-files/. target/linux/qualcommax/ipq50xx/base-files/
+fi
+
 if [[ -d "$port/package/ax23-radio" ]]; then
 	cp -R "$port/package/ax23-radio" package/
 fi
