@@ -210,6 +210,12 @@ switch_to_8021q() {
 		trunk="$NSS_CONDUIT"
 	fi
 	if [ -z "$trunk" ]; then
+		# The AX23 always has a switch: no conduit means its driver did not
+		# bind on this boot (topology=dsa was saved by an earlier one).
+		[ "$(board_name)" != "tplink,archer-ax23-v2" ] || {
+			logger -p user.err -t nss "topology dsa: the AX23 switch is not bound"
+			return 1
+		}
 		logger -t nss "topology dsa: no DSA switch on this board - the GMACs go to the firmware as they are"
 		return 0
 	fi

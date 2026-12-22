@@ -96,7 +96,12 @@ if [ "$WIFI_BOARD" = tplink,archer-ax23-v2 ] && [ "$WIFI_OFFLOAD" = 1 ] &&
    [ "$WIFI_ACTIVATION" != experimental ]; then
   echo "WARN: AX23 wifi_offload=1 is not armed; using host Wi-Fi for this boot"
   WIFI_OFFLOAD=0
-  WIFI_DEFERRED=1
+  # The service honours wifi_autoload=0 only in its own loader; so must this one.
+  if [ "$(uci -q get nss.general.wifi_autoload)" = 0 ]; then
+    echo "Wi-Fi autoload suppressed by nss.general.wifi_autoload=0"
+  else
+    WIFI_DEFERRED=1
+  fi
 fi
 
 # Size the firmware's packet-buffer pools. This has to happen after the arm,
