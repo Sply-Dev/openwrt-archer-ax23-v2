@@ -84,11 +84,17 @@ ax23-confirm-boot --reset
      5. Open `http://192.168.0.1/` and upload an official TP-Link signed `.bin` firmware image (HTTP recovery verifies TP-Link's RSA signature in software, so it only accepts official stock `.bin` files).
 4. UART / TFTP: lets you boot `initramfs-uImage.itb` in RAM without touching NAND and inspect boot logs live.
 
-## 5. Step-by-step installation via UART + TFTP (recommended)
+## 5. Step-by-step installation
+
+Choose one of the two installation paths below depending on how you access the router:
+- **Section 5A (UART + TFTP):** recommended if you have serial access, because it boots `initramfs-uImage.itb` in RAM first with upstream OpenWrt tools and live boot logs.
+- **Section 5B (Existing stock root shell, no UART):** for installing directly from a root shell on stock firmware `1.1.2` over SSH/LAN.
+
+### 5A. Installation via UART + TFTP (recommended with serial access)
 
 Do not flash NAND manually from the U-Boot prompt with `nand erase` / `nand write`. A single hex offset typo in U-Boot can wipe `0:ART` or `0:APPSBL`, and raw `nand write` does not manage UBI erase counters like `ubiformat`. Booting `initramfs-uImage.itb` in RAM first is faster, safer, and gives you upstream `ubiformat`, `fw_setenv`, `sha256sum`, and SSH (`dropbear`) on `192.168.1.1`.
 
-### Step 1: Boot `initramfs-uImage.itb` in RAM via TFTP
+#### Step 1: Boot `initramfs-uImage.itb` in RAM via TFTP
 Download the official TP-Link stock `.bin` to your PC first as your HTTP recovery safety net. Then boot `openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2-initramfs-uImage.itb` into RAM over TFTP from U-Boot.
 
 Once OpenWrt reaches the UART root console (`root@OpenWrt:~#`), inspect the hardware, MTD layout, and current active slot:
@@ -109,7 +115,7 @@ free -m
 dmesg | grep -E "rtl8365mb|ath11k|eth0"
 ```
 
-### Step 2: Back up critical partitions to your PC
+#### Step 2: Back up critical partitions to your PC
 Plug an Ethernet cable from your PC into any LAN port (`192.168.1.1`, DHCP active, `dropbear` SSH already running on port 22 with user `root` and no initial password).
 
 Because `/tmp` lives in RAM (`tmpfs`) on a 256 MiB device, do not pile all dumps and the ~14 MiB `.ubi` image into `/tmp` at the same time. Either stream each partition directly to your PC over SSH (zero `/tmp` usage):
@@ -129,7 +135,7 @@ rm -f /tmp/backup-appsblenv.bin
 ```
 The `-O` flag forces legacy SCP because OpenWrt's `dropbear` does not include an SFTP server. On older Windows systems without `scp`, use WinSCP (select protocol **SCP**, not SFTP) or PuTTY's `pscp -scp`.
 
-### Step 3: Copy `squashfs-factory.ubi` to `/tmp/` on the router
+#### Step 3: Copy `squashfs-factory.ubi` to `/tmp/` on the router
 Do not transfer a ~14 MiB image over the 115200 baud serial line (it would take 20+ minutes). Transfer it over LAN instead:
 
 Option 1 (SCP from your PC, fastest):
@@ -144,7 +150,7 @@ uclient-fetch -O /tmp/openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2-squashfs-
   http://<PC_LAN_IP>:8000/openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2-squashfs-factory.ubi
 ```
 
-### Step 4: Flash the inactive slot with `ubiformat`
+#### Step 4: Flash the inactive slot with `ubiformat`
 Always flash the **inactive** slot so the stock firmware stays intact in the other slot:
 - If `fw_printenv tp_boot_idx` returned `1`, the inactive slot is `rootfs` (`mtd11` on AX23 v2) and `NEXT_SLOT="0"`.
 - If `fw_printenv tp_boot_idx` returned `0`, the inactive slot is `rootfs_1` (`mtd12` on AX23 v2) and `NEXT_SLOT="1"`.
@@ -172,7 +178,7 @@ dd if="$MTD_TARGET" of=/tmp/readback.ubi bs=131072 count=110
 ```
 Copy `/tmp/readback.ubi` to your PC (`scp -O root@192.168.1.1:/tmp/readback.ubi .`), delete `/tmp/readback.ubi`, and compare the SHA-256 of `vol-kernel.ubifs` and `vol-rootfs.ubifs` extracted via `ubireader_extract_images` against the original `.ubi`. Raw `dd` hashes will differ because of UBI EC/VID headers, which is expected.
 
-### Step 5: Switch `tp_boot_idx` and reboot
+#### Step 5: Switch `tp_boot_idx` and reboot
 ```sh
 fw_setenv tp_boot_idx "$NEXT_SLOT"
 fw_printenv tp_boot_idx   # double-check before rebooting
@@ -184,7 +190,125 @@ ax23-confirm-boot --status
 ```
 Expected output: `Status: CONFIRMED (auto-confirmed at ... (elapsed=85s))`.
 
-Note for flashing from an existing stock root shell without TFTP: the same `ubiformat` and `fw_setenv` commands apply, except `-S "$IMG_SIZE"` is strictly mandatory on stock `ubiformat` (section 2.1), and you can fetch the `.ubi` into `/tmp/` with `wget`/`curl` from a local HTTP server on your PC if SSH is not running.
+### 5B. Installation from an existing stock root shell (no UART)
+
+This path installs OpenWrt directly from a root shell running on stock firmware `1.1.2` (for example, an SSH session on port `2222`).
+
+#### Prerequisites (prepare everything on your PC first)
+
+1. **Active root shell on stock firmware:** you must already have root shell access on the router (the examples below assume SSH on port `2222` at `192.168.0.1` using `~/.ssh/id_ecdsa_ax23`; adjust port, key path, and IP if yours differ).
+2. **OpenWrt factory `.ubi` image:** download `openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2-squashfs-factory.ubi` directly from the repository's GitHub Pre-releases page, and keep its published SHA-256 checksum handy.
+3. **`ssh` and `scp` on your PC (Linux, macOS, or Windows):** check whether OpenSSH is installed by running `ssh -h` in a terminal or PowerShell (if it prints usage help, `ssh` and `scp` are ready). If it is missing:
+   - **Windows:** OpenSSH Client is included on most Windows 10/11 installs; if missing, install it with `winget install Microsoft.OpenSSH.Client` (or enable *OpenSSH Client* under Windows Optional Features).
+   - **Linux:** install your distribution's OpenSSH client package (for example `openssh-client` on Debian/Ubuntu, `openssh-clients` on Fedora, or `openssh` on Arch).
+   - **macOS:** `ssh` and `scp` come pre-installed.
+4. **Official TP-Link stock `1.1.2` `.bin` backup:** download the official TP-Link stock `1.1.2` firmware `.bin` directly from TP-Link to your PC before flashing anything, so you have it ready for TP-Link HTTP recovery (Section 4) if anything goes wrong.
+5. **Ethernet cable:** required to connect your PC to a LAN port on the router. Even if you run the stock-shell steps over Wi-Fi, OpenWrt boots with Wi-Fi disabled by default (wired LAN only on `192.168.1.1`), and TP-Link HTTP recovery also requires a wired LAN connection.
+
+#### Step 1: Connect over SSH and inspect the flash layout and active slot
+
+Connect to the router's stock root shell from your PC:
+```sh
+ssh -p 2222 -i ~/.ssh/id_ecdsa_ax23 root@192.168.0.1
+```
+
+Inside the router shell, verify the partition table, U-Boot environment config, and current active slot:
+```sh
+# 1. Check partition names and sizes (never assume partition numbers blindly)
+cat /proc/mtd
+
+# 2. Verify /etc/fw_env.config points to 0:APPSBLENV (mtd7 on AX23 v2)
+cat /etc/fw_env.config
+# If missing, create it using your 0:APPSBLENV index:
+# echo "/dev/mtd7 0x0 0x40000 0x20000" > /etc/fw_env.config
+
+# 3. Check which slot is currently active (0 = rootfs, 1 = rootfs_1)
+fw_printenv tp_boot_idx
+```
+
+#### Step 2: Back up critical partitions to your PC
+
+Back up `0:APPSBLENV`, `0:ART`, and `tp_data` before writing anything to NAND. Because `/tmp` lives in RAM (`tmpfs`) on a 256 MiB device, do not pile all dumps and the ~14 MiB `.ubi` image into `/tmp` at the same time.
+
+On **Linux or macOS**, you can stream each partition directly to your PC over SSH (zero `/tmp` usage):
+```sh
+# Run on your PC (adjust mtd7, mtd9, mtd13 if your cat /proc/mtd differs)
+ssh -p 2222 -i ~/.ssh/id_ecdsa_ax23 root@192.168.0.1 "cat /dev/mtd7" > backup-appsblenv.bin
+ssh -p 2222 -i ~/.ssh/id_ecdsa_ax23 root@192.168.0.1 "cat /dev/mtd9" > backup-art.bin
+ssh -p 2222 -i ~/.ssh/id_ecdsa_ax23 root@192.168.0.1 "cat /dev/mtd13" > backup-tp_data.bin
+```
+
+On **Windows** (or if you prefer `scp` on any OS), dump one partition at a time to `/tmp`, pull it with `scp -O`, and delete it before moving to the next. Do not use `>` redirection in Windows PowerShell 5.1 for binary SSH streams, as it can corrupt the output encoding:
+```sh
+# On the router (repeat one by one for mtd7, mtd9, and mtd13)
+dd if=/dev/mtd7 of=/tmp/backup-appsblenv.bin
+```
+```sh
+# On your PC (note uppercase -P for scp port, and -O for legacy SCP with Dropbear)
+scp -O -P 2222 -i ~/.ssh/id_ecdsa_ax23 root@192.168.0.1:/tmp/backup-appsblenv.bin .
+```
+```sh
+# Back on the router, free /tmp before dumping the next partition
+rm -f /tmp/backup-appsblenv.bin
+```
+
+#### Step 3: Copy `squashfs-factory.ubi` to `/tmp/` on the router
+
+Option 1 (`scp` from your PC, fastest):
+```sh
+scp -O -P 2222 -i ~/.ssh/id_ecdsa_ax23 \
+  openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2-squashfs-factory.ubi \
+  root@192.168.0.1:/tmp/
+```
+
+Option 2 (local HTTP server on your PC, using `wget` or `curl` on stock `1.1.2`, which does not include `uclient-fetch`):
+On your PC, run `python3 -m http.server 8000` inside the folder containing the `.ubi` file, then on the router run:
+```sh
+wget -O /tmp/openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2-squashfs-factory.ubi \
+  http://<PC_LAN_IP>:8000/openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2-squashfs-factory.ubi
+```
+
+#### Step 4: Verify SHA-256 and flash the inactive slot with `ubiformat`
+
+Always flash the **inactive** slot so the stock firmware stays intact in the other slot:
+- If `fw_printenv tp_boot_idx` returned `0`, the inactive slot is `rootfs_1` (`mtd12` on AX23 v2) and `NEXT_SLOT="1"`.
+- If `fw_printenv tp_boot_idx` returned `1`, the inactive slot is `rootfs` (`mtd11` on AX23 v2) and `NEXT_SLOT="0"`.
+
+On the router:
+```sh
+IMG="/tmp/openwrt-qualcommax-ipq50xx-tplink_archer-ax23-v2-squashfs-factory.ubi"
+
+# Verify image SHA-256 against the release notes before writing
+sha256sum "$IMG"
+
+# Set target to your INACTIVE slot from YOUR cat /proc/mtd output (do not copy blindly!)
+MTD_TARGET="/dev/mtd12"   # AX23 v2 example when tp_boot_idx=0 (inactive = rootfs_1)
+NEXT_SLOT="1"             # 1 for rootfs_1, 0 for rootfs
+IMG_SIZE=$(wc -c < "$IMG")
+
+echo "Flashing $IMG ($IMG_SIZE bytes) to $MTD_TARGET (next slot: $NEXT_SLOT)"
+ubiformat "$MTD_TARGET" -y -f "$IMG" -S "$IMG_SIZE"
+```
+
+`-S "$IMG_SIZE"` is **strictly mandatory** on stock `ubiformat` (omitting it triggers the vendor `SIGFPE` bug documented in Section 2.1).
+
+If you want to do an optional readback verification before switching slots, follow the same `dd` readback procedure shown in Section 5A Step 4 (deleting `"$IMG"` first to free `/tmp` and copying `/tmp/readback.ubi` with `scp -O -P 2222 -i ~/.ssh/id_ecdsa_ax23`).
+
+#### Step 5: Switch `tp_boot_idx`, reboot, and verify OpenWrt
+
+```sh
+fw_setenv tp_boot_idx "$NEXT_SLOT"
+fw_printenv tp_boot_idx   # double-check before rebooting
+reboot
+```
+
+Connect your PC to any LAN port on the router with an Ethernet cable (OpenWrt serves DHCP on `192.168.1.0/24` with Wi-Fi disabled by default). After about 85 seconds, connect over SSH to OpenWrt (`root@192.168.1.1`, port `22`, no initial password) and verify the boot watchdog auto-confirmed the boot:
+```sh
+ssh root@192.168.1.1
+ax23-confirm-boot --status
+```
+
+Expected output: `Status: CONFIRMED (auto-confirmed at ... (elapsed=85s))`. Then run the post-install checks in Section 7.
 
 ## 6. Future upgrades (native A/B `sysupgrade`, `v0.7` and newer)
 
