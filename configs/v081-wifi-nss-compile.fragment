@@ -16,3 +16,7 @@ CONFIG_NSS_MEM_PROFILE_LOW=y
 # nss-dwmac-up stays the only ECM loader. Never combine ECM with SW flow offload.
 CONFIG_PACKAGE_kmod-nf-conntrack-netlink=y
 CONFIG_PACKAGE_nss-tools-dwmac=y
+# No MediaTek radio on this board and no package needs the driver. It autoloads
+# mac80211, which this fragment links to qca-nss-drv, so the NSS glue would load
+# (and write a GMAC bus register) seconds before init.d/nss, with eth0 still up.
+# CONFIG_PACKAGE_kmod-mt7915e is not set

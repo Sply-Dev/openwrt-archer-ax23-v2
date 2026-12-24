@@ -109,6 +109,27 @@ def unsquash(out):
     return root if ok else None
 
 
+def nss_autoload(root):
+    """modules.d files whose modules depend, directly or not, on the NSS driver or its glue."""
+    def name(s):
+        return s.replace("-", "_")
+    deps = {}
+    for p in root.glob("lib/modules/*/*.ko"):
+        m = re.search(rb"\0depends=([^\0]+)", p.read_bytes())
+        deps[name(p.stem)] = [name(d) for d in m[1].decode().split(",")] if m else []
+    hits = []
+    for f in sorted([*root.glob("etc/modules-boot.d/*"), *root.glob("etc/modules.d/*")]):
+        todo, seen = [name(l.split()[0]) for l in f.read_text().splitlines() if l.strip()], set()
+        while todo:
+            m = todo.pop()
+            if m not in seen:
+                seen.add(m)
+                todo += deps.get(m, [])
+        if seen & {"qca_nss_drv", "qca_dwmac_nss"}:
+            hits.append(f.name)
+    return hits
+
+
 # uci with a staged and a committed copy, one file per option.
 UCI_STUB = r'''
 uci() {
@@ -166,6 +187,10 @@ def rootfs(root, pbuf_init, expect):
     refb.ath11k_load_safety(root)
     refb.ath11k_early_userspace_load_safety(root)
     refb.check(*refb.wifi_offload_default(root))
+    # The glue writes a GMAC bus register when it loads. init.d/nss loads it with eth0 down; kmodloader runs with
+    # eth0 still up from preinit, an order no hardware run has covered.
+    early = nss_autoload(root)
+    check(not early, f"no autoloaded module pulls in the NSS driver before init.d/nss ({early or 'none'})")
     first_boot(root)
     hits = sorted(str(p.relative_to(root)) for pattern in FORBIDDEN for p in root.glob(pattern))
     check(not hits, f"no RAM-test overlay, gate record, NSS start record or pre-set watchdog confirmation ({hits or 'none'})")

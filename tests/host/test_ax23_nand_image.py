@@ -161,7 +161,7 @@ class NandImage(unittest.TestCase):
             (f"lib/modules/{REL}/ath11k_ahb.ko", "unpatched\n", ["ath11k_ahb.ko"]),
             (f"lib/modules/{REL}/modules.builtin", "realtek_dsa.ko\n", ["switch driver"]),
             (f"lib/modules/{REL}/ecm.ko", None, ["modules present once"]),
-            ("usr/libexec/ax23-boot-watchdog", None, ["boot watchdog"]),
+            ("usr/libexec/ax23-boot-watchdog", None, ["boot watchdog", "installed scripts", "usr/libexec/ax23-boot-watchdog"]),
         )
         for rel, data, needles in cases:
             with self.subTest(rel=rel):
@@ -171,17 +171,31 @@ class NandImage(unittest.TestCase):
                 self.assertOnlyFails(self.run_tool(self.pack()), *needles)
                 p.unlink(missing_ok=True) if before is None else self.put(rel, before)
 
+    def test_autoload_must_not_pull_in_the_nss_driver(self):
+        # v0.8.1-nand-test1: mt7915e -> mac80211 -> qca-nss-drv -> qca-dwmac-nss, about 6 s before init.d/nss.
+        for m, deps in (("mt7915e", "mac80211,cfg80211"), ("mac80211", "cfg80211,qca-nss-drv"), ("qca-nss-drv", "qca-dwmac-nss")):
+            self.put(f"lib/modules/{REL}/{m}.ko", f"\0license=GPL\0depends={deps}\0name={m}\0")
+        self.put("etc/modules.d/nf-nat", "nf_nat\n")
+        self.assertEqual(self.run_tool(self.pack()).returncode, 0)
+        self.put("etc/modules.d/mt7915e", "mt7915e\n")
+        r = self.run_tool(self.pack())
+        self.assertOnlyFails(r, "pulls in the NSS driver")
+        self.assertIn("mt7915e", r.stdout)
+
     def test_first_boot_must_commit_autoload_zero(self):
         rel = "etc/uci-defaults/98z-ax23-v08-nss-defaults"
         good = (self.root / rel).read_text()
+        # The committed 99-nss-topology also writes it; without that file only 98z is left.
+        self.put("etc/uci-defaults/99-nss-topology", "true\n")
+        other = ("installed scripts", "etc/uci-defaults/99-nss-topology")
         for bad in (good.replace("uci -q set nss.general.wifi_autoload='0'\n", ""), good.replace("uci -q commit nss\n", "")):
             self.put(rel, bad)
-            self.assertOnlyFails(self.run_tool(self.pack()), "first boot, ")
+            self.assertOnlyFails(self.run_tool(self.pack()), "first boot, ", *other)
         # Sply's first build: written only when the switch had bound.
         self.put(rel, good.replace("uci -q set nss.general.wifi_autoload='0'\n", ""))
         self.put("etc/uci-defaults/99-zz-late", "[ -e /sys/bus/mdio_bus/drivers/rtl8365mb-mdio/90000.mdio-1:1d ] && uci set nss.general.wifi_autoload='0'\nuci commit nss\n")
         r = self.run_tool(self.pack())
-        self.assertOnlyFails(r, "first boot, switch not bound", "first boot, topology already saved")
+        self.assertOnlyFails(r, "first boot, switch not bound", "first boot, topology already saved", *other)
         self.assertIn("PASS first boot, switch bound", r.stdout)
 
 
