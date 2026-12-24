@@ -22,6 +22,7 @@ GRACE_PERIOD="${AX23_WD_GRACE:-60}"
 STABLE_REQUIRED="${AX23_WD_STABLE:-30}"
 POLL_INTERVAL="${AX23_WD_POLL:-5}"
 MIN_MEM_KB="${AX23_WD_MIN_MEM_KB:-25600}"
+REQUIRE_LAN_CLIENT="${AX23_WD_REQUIRE_LAN_CLIENT:-0}"
 
 # Shield this watchdog process from the Linux OOM killer under ath11k pressure
 echo -1000 > /proc/$$/oom_score_adj 2>/dev/null || true
@@ -38,6 +39,37 @@ check_dropbear_listen() {
 	[ -n "$tcp_files" ] || return 1
 	# Port 22 = 0x0016, TCP_LISTEN = 0x0A
 	awk '$4 == "0A" && $2 ~ /:0016$/ { found=1 } END { exit !found }' $tcp_files 2>/dev/null
+}
+
+# The checks below never leave the router, so they also pass when the wired data path is
+# dead, for example after a failed NSS takeover. With REQUIRE_LAN_CLIENT=1 a boot is only
+# confirmed when a LAN client answers a new ARP request at that moment.
+# LAN addresses seen on this boot: the kernel forgets them when the link drops.
+remember_lan_clients() {
+	local ip
+
+	lan_dev=$(ubus call network.interface.lan status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)
+	[ -n "$lan_dev" ] || return 0
+	for ip in $(ip -4 neigh show dev "$lan_dev" 2>/dev/null | awk '!/PERMANENT/ { print $1 }'); do
+		case " $lan_clients " in
+			*" $ip "*) ;;
+			*) lan_clients="$lan_clients $ip" ;;
+		esac
+	done
+}
+
+# shortcut: pings every known client at once, fine for a test LAN; limit it before use on large networks
+lan_client_answers() {
+	local ip
+
+	for ip in $lan_clients; do
+		# An entry stays REACHABLE for up to 45 s after the LAN died: forget it first.
+		ip neigh del "$ip" dev "$lan_dev" 2>/dev/null
+		# Only makes the kernel send an ARP request. The client may block the ping itself.
+		ping -c 1 -W 1 "$ip" >/dev/null 2>&1 &
+	done
+	wait
+	ip -4 neigh show dev "$lan_dev" 2>/dev/null | grep -q REACHABLE
 }
 
 check_health() {
@@ -92,10 +124,13 @@ revert_boot_slot() {
 	fi
 }
 
-log "Started (timeout=${TIMEOUT}s, grace=${GRACE_PERIOD}s, stable=${STABLE_REQUIRED}s, min_mem=${MIN_MEM_KB}kB)"
+log "Started (timeout=${TIMEOUT}s, grace=${GRACE_PERIOD}s, stable=${STABLE_REQUIRED}s, min_mem=${MIN_MEM_KB}kB, require_lan_client=${REQUIRE_LAN_CLIENT})"
 
 elapsed=0
 stable=0
+lan_dev=
+lan_clients=
+client="LAN client not checked"
 
 while [ "$elapsed" -lt "$TIMEOUT" ]; do
 	if [ -f "$CONFIRM_FILE" ]; then
@@ -104,13 +139,16 @@ while [ "$elapsed" -lt "$TIMEOUT" ]; do
 		exit 0
 	fi
 
+	[ "$REQUIRE_LAN_CLIENT" != 1 ] || remember_lan_clients
+
 	if [ "$elapsed" -ge "$GRACE_PERIOD" ]; then
 		if check_health; then
 			stable=$((stable + POLL_INTERVAL))
-			if [ "$stable" -ge "$STABLE_REQUIRED" ]; then
-				date -u +"auto-confirmed at %Y-%m-%dT%H:%M:%SZ (elapsed=${elapsed}s)" > "$CONFIRM_FILE"
+			if [ "$stable" -ge "$STABLE_REQUIRED" ] && { [ "$REQUIRE_LAN_CLIENT" != 1 ] || lan_client_answers; }; then
+				[ "$REQUIRE_LAN_CLIENT" != 1 ] || client="LAN client answered"
+				date -u +"auto-confirmed at %Y-%m-%dT%H:%M:%SZ (elapsed=${elapsed}s, $client)" > "$CONFIRM_FILE"
 				sync
-				log "Boot auto-confirmed (healthy for ${stable}s consecutive at ${elapsed}s) — watchdog disarmed"
+				log "Boot auto-confirmed (healthy for ${stable}s consecutive at ${elapsed}s, $client) — watchdog disarmed"
 				rm -f "$STATE_FILE"
 				exit 0
 			fi
@@ -124,4 +162,5 @@ while [ "$elapsed" -lt "$TIMEOUT" ]; do
 	elapsed=$((elapsed + POLL_INTERVAL))
 done
 
+[ "$REQUIRE_LAN_CLIENT" != 1 ] || [ "$stable" -lt "$STABLE_REQUIRED" ] || log "Healthy, but no LAN client answered"
 revert_boot_slot
