@@ -3,6 +3,14 @@
 This file separates this project's own work from work carried in from other
 authors, so that credit lands where it belongs.
 
+## AI assistance
+
+I built this port with AI assistance and I want to be upfront about it. Claude helped me from the start: reverse engineering notes, drafts of the device tree and the patches, scripts, build and test tooling, and most of the documentation. Antigravity was my second opinion and independent reviewer, mostly for going through large logs and for challenging my conclusions before I acted on them.
+
+I read and reviewed everything before it ran on any device. The decisions, the testing on my own Archer AX23 v2 and what gets published are mine. The AI tools are there to help me review and develop the port, and the rest stays with me, security and reliability included. That is why on the main branch I don't let the AI commit anything I haven't reviewed.
+
+Some of the work carried in from other contributors, like John's branches, has AI assistance trailers in its own commit history. Those trailers record how that work was made, and I kept them as they were.
+
 ## This project's own work
 
 - `target/linux/qualcommax/dts/ipq5018-archer-ax23-v2.dts` - device tree
