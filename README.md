@@ -141,6 +141,10 @@ not extend to the rest of the vendor firmware, so none of that is redistributed 
 See `docs/KNOWN-ISSUES.md` for a specific note on GPL source completeness for one
 vendor-supplied kernel module.
 
+## AI assistance
+
+This port was built with AI assistance (Claude and Antigravity) and reviewed and tested by me. Details in [`docs/CREDITS.md`](docs/CREDITS.md).
+
 ## Hardware support matrix (summary)
 
 | Component | Status |
