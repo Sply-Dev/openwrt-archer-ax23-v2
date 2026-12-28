@@ -38,6 +38,12 @@ Some of the work carried in from other contributors, like John's branches, has A
   drops, the `br-lan` Ethernet LED behavior, and the FCC ID `2BH7FAX53` match that
   drove the `v0.7-4` fixes. Active testing documented in OpenWrt forum thread `t/254876`.
 
+### Honorable mentions
+
+- **ankit360** (`ankitsagwekar`, OpenWrt forum) - independent researcher working
+  on his own AX23 v2 build. Not a contributor to this repository. His work is at
+  https://github.com/ankitsagwekar/archer-ax23-v2-wifi-nss.
+
 ## Technical contributors
 
 - **Giannis (John, GitHub: `john35413`, `fitsiosjohn@gmail.com`)** - independent
@@ -119,8 +125,17 @@ per the kernel tree they patch; see each patch file for specifics.
 
 ## Hardware access and research credited elsewhere
 
-- **Nihilokrat** (OpenWrt forum) - PCB and hardware teardown photographs,
-  credited in [`README.md`](../README.md). See OpenWrt forum thread `t/225168`.
+- **Nihilokrat** (OpenWrt forum) - opened the original AX23 v2 support thread in
+  February 2025, extracted the UBI volumes and squashfs from the stock firmware,
+  and posted the teardown photographs of the opened case (also credited in
+  [`README.md`](../README.md)). He asked about the GPL source and reported when it
+  was published. See OpenWrt forum thread `t/225168`.
+- **erikeah** (OpenWrt forum) - first public UART access on this device, in the
+  same thread in April 2025: photos of the opened board and the JP1 pads, the
+  solder-bridge setup, the first boot log and the full U-Boot log, and the TFTP
+  initramfs boot attempts. His stock UART boot log is also the one shared on
+  issue #10 for the stock Q6 reserved-memory material. See OpenWrt forum thread
+  `t/225168`.
 - **vram** (OpenWrt forum) - UART access and OEM U-Boot DTB extraction,
   credited in [`HARDWARE.md`](HARDWARE.md) and referenced from the DTS header. See
   OpenWrt forum thread `t/249493`.
