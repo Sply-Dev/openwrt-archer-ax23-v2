@@ -48,12 +48,21 @@ be translated to the mainline reserved-memory layout rather than copied verbatim
 The M3-dump and ETR nodes of each PD share a base (dump vs ETR views of the same
 region), by design.
 
+Two deliberate differences from the compiled OpenWrt DTB are worth flagging so
+this table is not copied verbatim: stock reserves `tz@4ac00000` at **4 MiB**
+(`0x400000`) whereas the OpenWrt DTB reserves **2 MiB**, and the **48 MiB**
+`wcss@4b000000` window the port uses is not from QSDK (QSDK's root-PD span here
+is `0x2a00000`). These are intentional mainline-`qualcommax` choices, not stock
+values.
+
 ## Q6 multi-PD architecture
 
 `[SOURCE]` Root PD `qcom_q6v5_wcss@CD00000`:
 
-- `compatible = "qcom,ipq5018-wcss-pil"`, `qcom,q6v6`, `qcom,multipd_arch`,
-  `qcom,wcss-aon-reset-seq`
+- `compatible = "qcom,ipq5018-wcss-pil"` (a single string). The following are
+  separate boolean properties on the node, not part of `compatible`: `qcom,q6v6`,
+  `qcom,multipd_arch`, `qca,wcss-aon-reset-seq` (note the `qca,` prefix),
+  `qca,auto-restart`, `qca,extended-intc`
 - `qcom,share_bootargs`, `qcom,bootargs_smem = <0x1FB>` (SMEM item 507)
 - `firmware = "IPQ5018/q6_fw.mdt"`, `m3_firmware = "IPQ5018/m3_fw.mdt"`
 - `memory-region = <&q6_mem_regions>`
@@ -71,7 +80,7 @@ User PDs and their region mapping:
 | `q6v5_wcss_userpd2` (QCN6122 5 GHz) | `2` | — | `qcn6122/m3_fw.mdt` | `<&q6_qcn6122_data1 &m3_dump_qcn6122_1 &q6_qcn6122_etr_1>` |
 
 Both user PDs set `qca,auto-restart` and
-`smem-state-names = "shutdown","stop","spawn"`.
+`qcom,smem-state-names = "shutdown","stop","spawn"`.
 
 ## `boot-args`
 
@@ -81,24 +90,36 @@ Both user PDs set `qca,auto-restart` and
 boot-args = <0x1 0x4 0x3 0xF 0x0 0x0   0x2 0x4 0x2 0x1B 0x0 0x0>;
 ```
 
-Two 6-word groups, one per spawned user PD. Word 0 is the ASID
-(`0x1` = internal / userPD1, `0x2` = QCN6122 / userPD2):
+Two 6-word groups. In the v1 `boot-args` format used by George Moussalem's
+patches 0813 (`wcss_sec`) and 0815 (`mpd`), word 0 is the **PCIe index**, word 1
+the **length**, word 2 the **user PD ID**, and word 3 the **reset GPIO** (words
+4–5 are zero here):
 
-| word | group 1 (userPD1, internal) | group 2 (userPD2, QCN6122) |
-|---|---|---|
-| 0 | `0x1` | `0x2` |
-| 1 | `0x4` | `0x4` |
-| 2 | `0x3` | `0x2` |
-| 3 | `0xF` | `0x1B` |
-| 4 | `0x0` | `0x0` |
-| 5 | `0x0` | `0x0` |
+| word | meaning | group 1 | group 2 |
+|---|---|---|---|
+| 0 | PCIe index | `0x1` (PCIE0) | `0x2` (PCIE1) |
+| 1 | length | `0x4` | `0x4` |
+| 2 | user PD ID | `0x3` (UPD3) | `0x2` (UPD2) |
+| 3 | reset GPIO | `0xF` (GPIO15) | `0x1B` (GPIO27) |
+| 4 | — | `0x0` | `0x0` |
+| 5 | — | `0x0` | `0x0` |
 
-The port's current DTS (`ipq5018-archer-ax23-v2.dts`) intentionally sets only the
-group-2 (`UPD2`/QCN6122) form on mainline `qualcommax`, per
-[`DEVICE-TREE.md`](DEVICE-TREE.md). The full stock pair is recorded here as the
-reference for the Wi-Fi NSS reference-stack translation (per-PD `boot-args` +
-`memory-region`), where the internal radio's group-1 values and the region
-phandles above are the missing half.
+So group 2 is **UPD2 / PCIE1 / GPIO27**, which is the QCN6122 and the form the
+port's DTS (`ipq5018-archer-ax23-v2.dts`) already uses. The **internal 2.4 GHz
+radio does not appear in `boot-args` at all** — note that the user-PD *node* IDs
+above (`q6v5_wcss_userpd1` = internal, asid 1; `q6v5_wcss_userpd2` = QCN6122,
+asid 2) are a separate numbering from these `boot-args` PD IDs and should not be
+conflated. Group 1 (UPD3/PCIE0/GPIO15) does not correspond to either stock user
+PD; since the board has only two radios and the stock DT defines only `userpd1`
+and `userpd2`, group 1 appears unused on this board — though that is an inference,
+not something the DTB states.
+
+The full stock `boot-args` pair, the root PD, `userpd1`/`userpd2`, the `wifi@`/
+`wifi1@` nodes and the stock boot log were first posted in the maintainer's
+2026-12-06 comment on
+[#10](https://github.com/Sply-Dev/openwrt-archer-ax23-v2/issues/10#issuecomment-7463214497);
+this file consolidates that hardware description, cross-checked against
+`fdt@mp02.1`, as an in-tree reference.
 
 ## CNSS / Wi-Fi nodes
 
