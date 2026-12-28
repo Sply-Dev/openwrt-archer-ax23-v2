@@ -20,10 +20,11 @@ UBI volume is a U-Boot FIT image carrying the QSDK device trees; the variant
 whose CDT matches this board (`AP-MP02.1_128M16_DDR3_LM256`, 256 MB) is
 `fdt@mp02.1`, model `Qualcomm Technologies, Inc. IPQ5018/AP-MP02.1`.
 
-The stock FIT kernel is **32-bit ARM** (`arch = arm`, LZMA) — the vendor QSDK
+The stock FIT kernel is **32-bit ARM** (`arch = arm`, LZMA): the vendor QSDK
 build, not arm64 like OpenWrt `qualcommax`. The addresses and bindings below are
 architecture-independent hardware facts; they are the stock QSDK memory map, to
-be translated to the mainline reserved-memory layout rather than copied verbatim.
+be translated to the port's `qualcommax` reserved-memory layout rather than
+copied verbatim.
 
 ## Reserved-memory regions (`/reserved-memory`)
 
@@ -52,8 +53,9 @@ Two deliberate differences from the compiled OpenWrt DTB are worth flagging so
 this table is not copied verbatim: stock reserves `tz@4ac00000` at **4 MiB**
 (`0x400000`) whereas the OpenWrt DTB reserves **2 MiB**, and the **48 MiB**
 `wcss@4b000000` window the port uses is not from QSDK (QSDK's root-PD span here
-is `0x2a00000`). These are intentional mainline-`qualcommax` choices, not stock
-values.
+is `0x2a00000`). The 2 MiB `tz` comes from the kernel's `ipq5018.dtsi`, and the
+48 MiB `wcss` window from the OpenWrt `qualcommax` target's
+`ipq5018-qcn6122.dtsi`; both are deliberate downstream choices, not stock values.
 
 ## Q6 multi-PD architecture
 
@@ -106,13 +108,15 @@ the **length**, word 2 the **user PD ID**, and word 3 the **reset GPIO** (words
 
 So group 2 is **UPD2 / PCIE1 / GPIO27**, which is the QCN6122 and the form the
 port's DTS (`ipq5018-archer-ax23-v2.dts`) already uses. The **internal 2.4 GHz
-radio does not appear in `boot-args` at all** — note that the user-PD *node* IDs
-above (`q6v5_wcss_userpd1` = internal, asid 1; `q6v5_wcss_userpd2` = QCN6122,
-asid 2) are a separate numbering from these `boot-args` PD IDs and should not be
-conflated. Group 1 (UPD3/PCIE0/GPIO15) does not correspond to either stock user
-PD; since the board has only two radios and the stock DT defines only `userpd1`
-and `userpd2`, group 1 appears unused on this board — though that is an inference,
-not something the DTB states.
+radio does not appear in `boot-args` at all. The kernel does not cross-check the
+`boot-args` PD IDs against the nodes' `qca,asid` values
+(`q6v5_wcss_userpd1` = internal, asid 1; `q6v5_wcss_userpd2` = QCN6122, asid 2):
+`boot-args` is copied as is into SMEM item 507 and the Q6 firmware interprets it,
+so how a `boot-args` PD ID maps to a node's `asid` is not documented in the
+source. Group 1 (UPD3/PCIE0/GPIO15) does not correspond to either stock user PD;
+since the board has only two radios and the stock DT defines only `userpd1` and
+`userpd2`, group 1 appears unused on this board, though that is an inference, not
+something the DTB states.
 
 The full stock `boot-args` pair, the root PD, `userpd1`/`userpd2`, the `wifi@`/
 `wifi1@` nodes and the stock boot log were first posted in the maintainer's
@@ -137,5 +141,5 @@ this file consolidates that hardware description, cross-checked against
   (`qmi-board-id` 36 / 96), matching the containers documented in
   [`KNOWN-ISSUES.md`](KNOWN-ISSUES.md) §2.
 - The stock `bdf-addr` values follow the QSDK reserved-memory map above and so
-  differ from the mainline-aligned addresses in the port DTS; they are included
+  differ from the `qualcommax`-target addresses in the port DTS; they are included
   as the QSDK reference, not as replacements.
