@@ -107,15 +107,29 @@
 		};
 
 		/*
-		 * Wi-Fi on/off button. The stock OEM device tree (1.1.2 and
-		 * 1.2.1 mp02.1 DTB, gpio-keys-polled node) reads this as
-		 * GPIO16, active-low, label "wifi", linux,code = 0xEE
-		 * (KEY_WLAN). KEY_RFKILL is used here instead of KEY_WLAN so
-		 * that OpenWrt's stock /etc/rc.button/rfkill handler toggles
-		 * the radios out of the box; the GPIO (16), the active-low
-		 * polarity and the physical button are the stock values.
-		 * UNVERIFIED on hardware (no UART console for this build),
-		 * like the other button and LED mappings in this file.
+		 * Wi-Fi on/off button.
+		 *
+		 * From stock (OEM mp02.1 DTB, 1.1.2 and 1.2.1, byte-identical,
+		 * gpio-keys-polled node): GPIO16, active-low, label "wifi",
+		 * linux,code = 0xEE (KEY_WLAN). The stock values reused here
+		 * are the GPIO (16), the active-low polarity and the physical
+		 * button.
+		 *
+		 * OpenWrt convention (NOT from stock): linux,code = KEY_RFKILL,
+		 * so OpenWrt's /etc/rc.button/rfkill handler toggles the radios
+		 * out of the box, and debounce-interval = <60> (matching the
+		 * reset node above). Stock uses poll-interval = <0x64> with no
+		 * debounce-interval, and its pinctrl does not configure GPIO16
+		 * at all, so the bias-pull-up and drive-strength added for
+		 * gpio16 in &button_pins are OpenWrt convention too (carried
+		 * over from the existing reset pin).
+		 *
+		 * Behaviour note: on stock a *long* press toggles Wi-Fi, while
+		 * OpenWrt's rfkill handler runs on release without measuring
+		 * duration, so a short press already toggles the radios.
+		 *
+		 * UNVERIFIED on hardware (no UART console for this build), like
+		 * the other button and LED mappings in this file.
 		 */
 		rfkill {
 			label = "rfkill";
@@ -501,6 +515,11 @@
 };
 
 &tlmm {
+	/*
+	 * gpio14 = reset (stock), gpio16 = Wi-Fi button. Stock pinctrl does
+	 * not configure gpio16, so its mux/bias/drive-strength here are
+	 * OpenWrt convention, matching the reset pin. See the rfkill node.
+	 */
 	button_pins: button-pins {
 		pins = "gpio14", "gpio16";
 		function = "gpio";
