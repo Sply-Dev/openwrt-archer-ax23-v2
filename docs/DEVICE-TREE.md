@@ -116,7 +116,10 @@ adopted (replacing an earlier, less complete v1 revision of eight patches).
 
 - `q6v5_wcss` boot arguments are set for QCN6102 in "UPD2" mode, without this, the
   QCN6102 firmware has been observed (on the reference EX511 v2 tree) to crash
-  approximately 59 seconds after boot.
+  approximately 59 seconds after boot. The full stock `boot-args` pair (both the
+  internal-radio "UPD1" group and this QCN6102 "UPD2" group), the stock
+  reserved-memory map, and the user-PD → region mapping read from the OEM device
+  tree are documented in [`STOCK-Q6-RESERVED-MEMORY.md`](STOCK-Q6-RESERVED-MEMORY.md).
 - `ath11k-fw-memory-mode = 2` is set on **both** radios. This is required at 256MB of
   total RAM, higher-RAM devices on the same SoC can use a different mode.
 - Wi-Fi compatibility was deliberately outside early testing.
