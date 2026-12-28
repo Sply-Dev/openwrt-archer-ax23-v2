@@ -161,8 +161,10 @@ loading a ~5 MiB smaller footprint than OpenWrt's 2.7.0.1, as measured in
 `[SOURCE]`/`[VERIFIED]` Confirmed against the 1.1.2 rootfs and cross-checked by
 community members over UART. The previously unspecified sizes (MIBIB, DEVCFG,
 CDT, APPSBLENV, TRAINING) are the `SIZE` column of the OEM
-`/etc/partition_config/partition-table` file, which is byte-identical in the
-1.1.2 and 1.2.1 rootfs.
+`/etc/partition_config/partition-table` file. The physical partitions 0-13 are
+identical in 1.1.2 and 1.2.1; the file itself grows between firmware versions by
+adding logical (size-zero) entries, so 1.2.1 has `total=37` and one extra entry
+(`tss_data`) versus 1.1.2's `total=36`.
 
 | Partition | Offset | Size | Notes |
 |---|---|---|---|
