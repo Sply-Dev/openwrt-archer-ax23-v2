@@ -105,6 +105,24 @@
 			linux,code = <KEY_RESTART>;
 			debounce-interval = <60>;
 		};
+
+		/*
+		 * Wi-Fi on/off button. The stock OEM device tree (1.1.2 and
+		 * 1.2.1 mp02.1 DTB, gpio-keys-polled node) reads this as
+		 * GPIO16, active-low, label "wifi", linux,code = 0xEE
+		 * (KEY_WLAN). KEY_RFKILL is used here instead of KEY_WLAN so
+		 * that OpenWrt's stock /etc/rc.button/rfkill handler toggles
+		 * the radios out of the box; the GPIO (16), the active-low
+		 * polarity and the physical button are the stock values.
+		 * UNVERIFIED on hardware (no UART console for this build),
+		 * like the other button and LED mappings in this file.
+		 */
+		rfkill {
+			label = "rfkill";
+			gpios = <&tlmm 16 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_RFKILL>;
+			debounce-interval = <60>;
+		};
 	};
 
 	leds {
@@ -484,7 +502,7 @@
 
 &tlmm {
 	button_pins: button-pins {
-		pins = "gpio14";
+		pins = "gpio14", "gpio16";
 		function = "gpio";
 		drive-strength = <2>;
 		bias-pull-up;
