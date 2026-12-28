@@ -110,6 +110,15 @@ CA/default/lib/firmware/IPQ5018/WIFI_FW/qcn6122/bdwlan.b60   (128KB, 5GHz)
 The OEM `wifi_fw_mount` init script symlinks this `WIFI_FW/` directory to
 `/lib/firmware/IPQ5018/` at runtime. Offsets in the `ART` NAND partition (`0x1000` for 2.4 GHz and `0x26800` for 5 GHz) were confirmed bit-for-bit against hardware partition dumps (`[VERIFIED]`), which carry per-unit factory RF calibration bytes where the squashfs `bdwlan.b24`/`b60` templates are zero-filled. On stock firmware running on physical hardware (`[VERIFIED]`), `ath0` (2.4 GHz) reports `Tx-Power: 24 dBm` / `Noise level: -101 dBm` and `ath1` (5 GHz) reports `Tx-Power: 26 dBm` / `Noise level: -97 dBm`. In OpenWrt builds v0.1-v0.5, radio bring-up failed with QMI board-file error `-12` because no `board-2.bin` package was installed in the rootfs (`[VERIFIED]`). Starting in `v0.6` (and validated through `v0.7-4`), `ipq-wifi-tplink_archer-ax23-v2` and the low-memory `ath11k` / Q6 recovery patches (`0007`-`0016`) resolved radio bring-up on physical hardware (`[VERIFIED]`, both Wi-Fi 6 APs active at factory TX power). See [`KNOWN-ISSUES.md`](KNOWN-ISSUES.md) Section 2 and [`TESTING.md`](TESTING.md).
 
+`[SOURCE]` The OEM rootfs ships Qualcomm WLAN firmware
+`WLAN.HK.2.5.r4-00622-QCAHKSWPL_SILICONZ-1.403681.1.406672.18`
+(`/lib/firmware/IPQ5018/WIFI_FW/fw_version.txt`, same string in the 1.1.2 and
+1.2.1 rootfs). This is an older generation than the `WLAN.HK.2.7.0.1-01744`
+Q6/ath11k firmware used by the OpenWrt builds (see [`TESTING.md`](TESTING.md) and
+[`KNOWN-ISSUES.md`](KNOWN-ISSUES.md)); it is consistent with the OEM Q6 image
+loading a ~5 MiB smaller footprint than OpenWrt's 2.7.0.1, as measured in
+[`TESTING.md`](TESTING.md).
+
 ## UART
 
 `[SOURCE]`/`[REPORTED]` (pinout from OEM U-Boot DTB extracted by community member
@@ -150,21 +159,24 @@ The OEM `wifi_fw_mount` init script symlinks this `WIFI_FW/` directory to
 ## NAND partition layout
 
 `[SOURCE]`/`[VERIFIED]` Confirmed against the 1.1.2 rootfs and cross-checked by
-community members over UART.
+community members over UART. The previously unspecified sizes (MIBIB, DEVCFG,
+CDT, APPSBLENV, TRAINING) are the `SIZE` column of the OEM
+`/etc/partition_config/partition-table` file, which is byte-identical in the
+1.1.2 and 1.2.1 rootfs.
 
 | Partition | Offset | Size | Notes |
 |---|---|---|---|
 | SBL1 | `0x0` | 512K | |
-| MIBIB | `0x80000` | Not specified | |
+| MIBIB | `0x80000` | 512K | |
 | BOOTCONFIG | `0x100000` | 256K | Read-only. Boot slot selection is handled through U-Boot environment (`fw_setenv tp_boot_idx`), not by writing this partition, see the note below. |
 | BOOTCONFIG1 | `0x140000` | 256K | Read-only, same reasoning as BOOTCONFIG above. |
 | QSEE | `0x180000` | 1M | |
-| DEVCFG | `0x280000` | Not specified | |
-| CDT | `0x2c0000` | Not specified | |
-| APPSBLENV | `0x300000` | Not specified | |
+| DEVCFG | `0x280000` | 256K | |
+| CDT | `0x2c0000` | 256K | |
+| APPSBLENV | `0x300000` | 512K | |
 | APPSBL | `0x380000` | 1.25M | |
 | ART | `0x4c0000` | 1M | MAC fields are erased `0xFF` by factory design; caldata at `0x1000` and `0x26800` |
-| TRAINING | `0x5c0000` | Not specified | |
+| TRAINING | `0x5c0000` | 512K | |
 | rootfs | `0x640000` | 53M | Image A |
 | rootfs_1 | `0x3bc0000` | 53M | Image B |
 | tp_data | `0x7140000` | 8.25M | `[VERIFIED]` UBIFS volume containing `default-mac`, mounted during preinit (v0.4-3) |
