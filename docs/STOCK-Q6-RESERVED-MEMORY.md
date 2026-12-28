@@ -108,15 +108,14 @@ the **length**, word 2 the **user PD ID**, and word 3 the **reset GPIO** (words
 
 So group 2 is **UPD2 / PCIE1 / GPIO27**, which is the QCN6122 and the form the
 port's DTS (`ipq5018-archer-ax23-v2.dts`) already uses. The **internal 2.4 GHz
-radio does not appear in `boot-args` at all. The kernel does not cross-check the
+radio does not appear in `boot-args` at all.** The kernel does not cross-check the
 `boot-args` PD IDs against the nodes' `qca,asid` values
 (`q6v5_wcss_userpd1` = internal, asid 1; `q6v5_wcss_userpd2` = QCN6122, asid 2):
 `boot-args` is copied as is into SMEM item 507 and the Q6 firmware interprets it,
 so how a `boot-args` PD ID maps to a node's `asid` is not documented in the
-source. Group 1 (UPD3/PCIE0/GPIO15) does not correspond to either stock user PD;
-since the board has only two radios and the stock DT defines only `userpd1` and
-`userpd2`, group 1 appears unused on this board, though that is an inference, not
-something the DTB states.
+source. Since the board has only two radios and the stock DT defines only
+`userpd1` and `userpd2`, group 1 (UPD3/PCIE0/GPIO15) appears unused on this
+board, though that is an inference, not something the DTB states.
 
 The full stock `boot-args` pair, the root PD, `userpd1`/`userpd2`, the `wifi@`/
 `wifi1@` nodes and the stock boot log were first posted in the maintainer's
