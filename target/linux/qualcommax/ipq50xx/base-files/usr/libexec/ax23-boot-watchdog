@@ -60,16 +60,24 @@ remember_lan_clients() {
 
 # shortcut: pings every known client at once, fine for a test LAN; limit it before use on large networks
 lan_client_answers() {
-	local ip
+	local ip probed=""
 
 	for ip in $lan_clients; do
 		# An entry stays REACHABLE for up to 45 s after the LAN died: forget it first.
-		ip neigh del "$ip" dev "$lan_dev" 2>/dev/null
+		ip neigh del "$ip" dev "$lan_dev" 2>/dev/null || continue
+		probed="$probed $ip"
 		# Only makes the kernel send an ARP request. The client may block the ping itself.
 		ping -c 1 -W 1 "$ip" >/dev/null 2>&1 &
 	done
 	wait
-	ip -4 neigh show dev "$lan_dev" 2>/dev/null | grep -q REACHABLE
+	[ -n "$probed" ] || return 1
+	# Only a freshly removed and probed candidate can confirm this boot.
+	ip -4 neigh show dev "$lan_dev" 2>/dev/null | awk -v candidates="$probed" '
+		BEGIN { candidates = " " candidates " " }
+		index(candidates, " " $1 " ") {
+			for (i = 2; i <= NF; i++) if ($i == "REACHABLE") found = 1
+		}
+		END { exit !found }'
 }
 
 check_health() {
