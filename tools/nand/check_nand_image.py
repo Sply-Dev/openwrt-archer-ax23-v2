@@ -5,7 +5,9 @@
   check_nand_image.py <sysupgrade.bin> --sha256 HEX --pbuf-init FILE
                       --expect lib/upgrade/platform.sh=FILE|HEX
                       --expect lib/upgrade/nand.sh=FILE|HEX
-                      --expect ath11k_ahb.ko=FILE|HEX [--expect <path>=...]
+                      --expect ath11k_ahb.ko=FILE|HEX
+                      --expect lib/firmware/ath11k/IPQ5018/hw1.0/board-2.bin=FILE|HEX
+                      --expect lib/firmware/ath11k/QCN6122/hw1.0/board-2.bin=FILE|HEX
                       [--keep DIR]
 
 Reads the exact file that would be flashed: tar layout, CONTROL, sysupgrade
@@ -37,7 +39,8 @@ from pathlib import Path
 TOP = Path(__file__).resolve().parents[2]
 BOARD_DIR = "sysupgrade-tplink_archer-ax23-v2"
 BOARD = "tplink,archer-ax23-v2"
-REQUIRED_EXPECT = ("lib/upgrade/platform.sh", "lib/upgrade/nand.sh", "ath11k_ahb.ko")
+BOARD_FILES = tuple(f"lib/firmware/ath11k/{radio}/hw1.0/board-2.bin" for radio in ("IPQ5018", "QCN6122"))
+REQUIRED_EXPECT = ("lib/upgrade/platform.sh", "lib/upgrade/nand.sh", "ath11k_ahb.ko", *BOARD_FILES)
 BUILTIN = ("rtl8365mb.ko", "realtek_dsa.ko", "tag_rtl8365mb_8021q.ko")
 MODULES = ("qca-dwmac-nss", "qca-nss-drv", "qca-dsa-nss", "qca-nss-vlan", "ecm", "ath11k", "ath11k_ahb")
 FORBIDDEN = ("etc/uci-defaults/zz-*", "etc/nss/wifi-stage4a-gates", "etc/nss/wifi-experiment-config.backup",
@@ -175,6 +178,11 @@ def first_boot(root):
 
 
 def rootfs(root, pbuf_init, expect):
+    for name in BOARD_FILES:
+        p = root / name
+        data = p.read_bytes() if p.is_file() else b""
+        check(len(data) > 32 and data.startswith(b"QCA-ATH11K-BOARD\0"),
+              f"{name.split('/')[3]} board container is present with ath11k magic")
     if pbuf_init:
         check(inputs.cmd_rootfs(root, pbuf_init) == 0, "installed scripts equal the committed sources and the staged pbuf init")
     else:

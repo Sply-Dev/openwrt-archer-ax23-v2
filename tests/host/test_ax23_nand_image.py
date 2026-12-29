@@ -73,6 +73,8 @@ class NandImage(unittest.TestCase):
             self.put(f, f)
         for m in "qca-dwmac-nss qca-nss-drv qca-dsa-nss qca-nss-vlan ecm ath11k ath11k_ahb".split():
             self.put(f"lib/modules/{REL}/{m}.ko", m)
+        for radio in ("IPQ5018", "QCN6122"):
+            self.put(f"lib/firmware/ath11k/{radio}/hw1.0/board-2.bin", b"QCA-ATH11K-BOARD\0" + b"\0" * 24)
         self.put(f"lib/modules/{REL}/modules.builtin", "rtl8365mb.ko\nrealtek_dsa.ko\ntag_rtl8365mb_8021q.ko\n")
         for line in (TOP / "tools/ramtest/required-sources.txt").read_text().splitlines():
             if line.strip() and not line.startswith("#"):
@@ -82,6 +84,9 @@ class NandImage(unittest.TestCase):
         self.expect = {n: hashlib.sha256((self.root / p).read_bytes()).hexdigest() for n, p in (
             ("lib/upgrade/platform.sh", "lib/upgrade/platform.sh"), ("lib/upgrade/nand.sh", "lib/upgrade/nand.sh"),
             ("ath11k_ahb.ko", f"lib/modules/{REL}/ath11k_ahb.ko"))}
+        for radio in ("IPQ5018", "QCN6122"):
+            name = f"lib/firmware/ath11k/{radio}/hw1.0/board-2.bin"
+            self.expect[name] = hashlib.sha256((self.root / name).read_bytes()).hexdigest()
 
     def put(self, rel, data):
         p = self.root / rel
@@ -127,6 +132,26 @@ class NandImage(unittest.TestCase):
         script = self.root / "etc/uci-defaults/98z-ax23-v08-nss-defaults"
         script.write_text(script.read_text() + "exit 1\n")
         self.assertOnlyFails(self.run_tool(self.pack()), "first-boot script failed")
+
+    def test_missing_or_invalid_board_container_is_rejected(self):
+        expect = {k: v for k, v in self.expect.items() if not k.endswith("board-2.bin")}
+        for radio in ("IPQ5018", "QCN6122"):
+            with self.subTest(radio=radio):
+                name = f"lib/firmware/ath11k/{radio}/hw1.0/board-2.bin"
+                board = self.root / name
+                original = board.read_bytes()
+                board.unlink()
+                self.assertOnlyFails(self.run_tool(self.pack(), expect=expect), f"{radio} board container")
+                self.put(name, b"not a board container")
+                self.assertOnlyFails(self.run_tool(self.pack(), expect=expect), f"{radio} board container")
+                board.write_bytes(original)
+
+    def test_board_provenance_requires_independent_inputs(self):
+        expect = {k: v for k, v in self.expect.items() if not k.endswith("board-2.bin")}
+        r = self.run_tool(self.pack(), expect=expect)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("UNVERIFIED --expect lib/firmware/ath11k/IPQ5018/", r.stdout)
+        self.assertIn("UNVERIFIED --expect lib/firmware/ath11k/QCN6122/", r.stdout)
 
     def test_missing_inputs_are_incomplete_not_pass(self):
         img = self.pack()
