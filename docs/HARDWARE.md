@@ -56,7 +56,7 @@ supported by the carried `777-01..10` switch patch series.
 | Component | Detail |
 |---|---|
 | Chip | Realtek RTL8367S (family C) or RTL8367S-VB (family D), depending on retail batch |
-| Chip ID | `0x6367` rev `0x00A0` (`RTL8367S`, family C) or `0x6642` rev `0x0010` (`RTL8367S-VB`, family D). Both have been `[VERIFIED]` on physical retail units by the `rtl8365mb` driver over MDIO (`found an RTL8367S switch` on AX23 v2; `found an RTL8367S-VB switch` on AX21 v5 / family-D batches) and are covered by the carried `777-01..10` patch series. |
+| Chip ID | `0x6367` rev `0x00A0` (`RTL8367S`, family C) or `0x6642` rev `0x0010` (`RTL8367S-VB`, family D). Both have been `[VERIFIED]` on physical retail units by the `rtl8365mb` driver over MDIO (`found an RTL8367S switch` on AX23 v2 family-C batches; `found an RTL8367S-VB switch` on AX21 v5 and on an India AX23 v2.8 unit, 2026-12-29) and are covered by the carried `777-01..10` patch series. |
 | Reset GPIO | GPIO39, read from the live OEM device tree; GPIO33 is the 2.4 GHz LED |
 | Uplink | GMAC1 → UNIPHY0 → switch CPU port 6. Configured as HSGMII 2.5G (`2500base-x`) with flow control. Verified up at 2.5 Gbps in OpenWrt boots. |
 | LAN ports | 1, 2, 3, 4 (`[REPORTED]` `br-lan` membership and LAN-to-LAN forwarding verified in v0.3) |

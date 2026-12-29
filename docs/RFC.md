@@ -76,6 +76,7 @@ ax23-confirm-boot --reset
 3. TP-Link HTTP recovery (final safety net, no UART needed):
    - The HTTP recovery server (`uip` + `nm_fwup.c`) lives inside U-Boot (`0:APPSBL`) and is triggered by `check_fw_gpio()` when holding Reset at power-on, before U-Boot checks `tp_boot_idx`, `mtd11`, or `mtd12`.
    - Even if both `mtd11` and `mtd12` are corrupted or panic on boot, HTTP recovery still works as long as `0:APPSBL` and the earlier boot partitions were never touched.
+   - No anti-rollback in recovery: `nm_fwup.c` validates only TP-Link's RSA signature and the product string, not the firmware version, so HTTP recovery will flash an older officially-signed stock build over a newer one. `[VERIFIED]` on an India AX23 v2.8 unit (2026-12-29): a unit on stock `1.2.1` was downgraded to stock `1.1.2` through HTTP recovery (the page returned "Successful Upgrade" and it booted `1.1.2 Build 20250814 Rel.14122`). Any version refusal users hit is in the web UI firmware-upgrade page only, not in U-Boot recovery.
    - Hardware-validated steps (tested directly from OpenWrt back to stock `1.1.2`):
      1. Power off the router.
      2. Hold the Reset button (not WPS) and power the router back on while keeping it pressed until all front LEDs turn off and only the WAN LED stays lit in amber/orange.
@@ -193,6 +194,11 @@ Expected output: `Status: CONFIRMED (auto-confirmed at ... (elapsed=85s))`.
 ### 5B. Installation from an existing stock root shell (no UART)
 
 This path installs OpenWrt directly from a root shell running on stock firmware `1.1.2` (for example, an SSH session on port `2222`).
+
+`[VERIFIED]` This path was validated end to end with no UART on an India AX23 v2.8 unit (2026-12-29): stock `1.2.1` downgraded to `1.1.2` through HTTP recovery (Section 4), then the steps below entirely over SSH/LAN (`ubiformat` the inactive slot, `fw_setenv tp_boot_idx`, reboot into OpenWrt). Two notes for this path:
+
+- **Tool PATH on stock `1.1.2`:** if you run the commands below over a non-interactive SSH (`ssh host 'command'`) rather than an interactive login shell, the `PATH` is only `/usr/bin:/bin`, while the flash tools (`fw_printenv`, `fw_setenv`, `ubiformat`, `ubidetach`/`ubiattach`) live in `/usr/sbin` (also `/rom/usr/sbin`), so they read as "not found". Call them by full path or run `export PATH=/usr/sbin:/sbin:$PATH` first.
+- **`fw_env.config`:** present and correct on stock `1.1.2` out of the box (a 2-copy redundant env on `0:APPSBLENV`), so `fw_setenv tp_boot_idx` works with no manual setup.
 
 #### Prerequisites (prepare everything on your PC first)
 
