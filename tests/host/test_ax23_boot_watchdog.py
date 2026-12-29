@@ -30,6 +30,9 @@ ip() { case "$*" in "-4 neigh show to "*)
     if [ "$DISAPPEAR" = 1 ] && [ ! -e "$B/disappeared" ]; then
         sed -i "/^$5 /d" "$B/neigh"; touch "$B/disappeared"
     fi
+    if [ -e "$B/deleted" ] && [ "$5" = "$EXTRA_REACHABLE" ]; then
+        echo "$5 lladdr 02:00:00:00:00:02 REACHABLE"
+    fi
     grep "^$5 " "$B/neigh" || : ;;
     "neigh del "*) [ "$FAIL_DELETE" != 1 ] && grep -q "^$3 " "$B/neigh" || return 1; sed -i "/^$3 /d" "$B/neigh"; touch "$B/deleted" ;; *)
     cat "$B/neigh"; [ ! -f "$B/deleted" ] || [ -z "$EXTRA_REACHABLE" ] || echo "$EXTRA_REACHABLE lladdr 02:00:00:00:00:02 REACHABLE" ;; esac; }
