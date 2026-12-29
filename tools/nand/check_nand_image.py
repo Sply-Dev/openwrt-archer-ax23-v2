@@ -162,8 +162,13 @@ def first_boot(root):
             for p in scripts:
                 text = re.sub(r"(?m)^\s*\. /lib/\S+$", ":", p.read_text(errors="replace"))
                 text = re.sub(r"(?<![\w./}])/(sys|etc|tmp|proc)/", rf"{box}/\1/", text)
-                subprocess.run(["sh"], input=UCI_STUB + text, text=True, capture_output=True, timeout=30, cwd=box,
-                               env={"PATH": os.environ["PATH"], "U": str(box), "AX23_NSS_INIT": "/bin/true"})
+                result = subprocess.run(["sh"], input=UCI_STUB + text, text=True, capture_output=True, timeout=30, cwd=box,
+                                        env={"PATH": os.environ["PATH"], "U": str(box), "AX23_NSS_INIT": "/bin/true"})
+                # The committed AX23 topology script deliberately returns 1
+                # when the switch has not bound, so UCI defaults retries it.
+                deferred = p.name == "99-nss-topology" and name == "switch not bound" and result.returncode == 1
+                check(result.returncode == 0 or deferred,
+                      f"first-boot script failed: {p.name} ({name}, exit {result.returncode})")
             got = {k: (box / f"committed/nss.general.{k}").read_text().strip()
                    if (box / f"committed/nss.general.{k}").exists() else None for k in ("wifi_autoload", "wifi_offload")}
             check(got["wifi_autoload"] == "0" and got["wifi_offload"] in (None, "0"), f"first boot, {name}: commits wifi_autoload=0 and no wifi_offload=1 ({got})")

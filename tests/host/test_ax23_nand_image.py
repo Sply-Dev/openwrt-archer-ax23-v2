@@ -123,6 +123,11 @@ class NandImage(unittest.TestCase):
         r = self.run_tool(self.pack())
         self.assertEqual(r.returncode, 0, "\n".join(l for l in r.stdout.splitlines() if not l.startswith(("PASS", "OK"))) + r.stderr)
 
+    def test_first_boot_failure_after_commit_is_rejected(self):
+        script = self.root / "etc/uci-defaults/98z-ax23-v08-nss-defaults"
+        script.write_text(script.read_text() + "exit 1\n")
+        self.assertOnlyFails(self.run_tool(self.pack()), "first-boot script failed")
+
     def test_missing_inputs_are_incomplete_not_pass(self):
         img = self.pack()
         for kw, needle in ((dict(pbuf=False), "--pbuf-init"), (dict(expect={}), "ath11k_ahb.ko")):
