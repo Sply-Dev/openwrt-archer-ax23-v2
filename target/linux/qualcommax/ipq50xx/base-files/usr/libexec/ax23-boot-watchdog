@@ -60,11 +60,17 @@ remember_lan_clients() {
 
 # shortcut: pings every known client at once, fine for a test LAN; limit it before use on large networks
 lan_client_answers() {
-	local ip probed=""
+	local ip current probed=""
 
 	for ip in $lan_clients; do
 		# An entry stays REACHABLE for up to 45 s after the LAN died: forget it first.
-		ip neigh del "$ip" dev "$lan_dev" 2>/dev/null || continue
+		current=$(ip -4 neigh show to "$ip" dev "$lan_dev" 2>/dev/null) || continue
+		case " $current " in
+			*" PERMANENT "*|*" NOARP "*) continue ;;
+		esac
+		# A disappeared neighbour can be probed directly. A present entry
+		# must be removed successfully before it can count as fresh.
+		[ -z "$current" ] || ip neigh del "$ip" dev "$lan_dev" 2>/dev/null || continue
 		probed="$probed $ip"
 		# Only makes the kernel send an ARP request. The client may block the ping itself.
 		ping -c 1 -W 1 "$ip" >/dev/null 2>&1 &
